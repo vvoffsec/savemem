@@ -286,8 +286,11 @@ export component App inherits Window {
     background: Look.ground;
     default-font-family: "Segoe UI";
     default-font-size: 14px;
-    preferred-width: 976px;
-    preferred-height: 780px;
+    // The size it opens with, where the screen has room for it.
+    out property <length> first-width: 976px;
+    out property <length> first-height: 780px;
+    preferred-width: first-width;
+    preferred-height: first-height;
     min-width: 720px;
     min-height: 480px;
 

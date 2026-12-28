@@ -1,7 +1,8 @@
 //! The window's way to the real PC. The window itself runs without administrator rights; changes for the whole PC are made by a
 //! second, short run of this program (`helper`) that Windows asks the user about.
-use crate::{Report, View};
+use crate::{Report, Screen, View};
 use savemem::{breakdown::breakdown, engine::Sys, ops, report::{Item, Mem, When}, win, win_memory};
+use windows_sys::Win32::{Foundation::{POINT, RECT}, Graphics::Gdi::*, UI::{HiDpi::*, WindowsAndMessaging::*}};
 
 pub fn look() -> Result<View, String> {
     let s = ops::scan()?;
@@ -10,6 +11,24 @@ pub fn look() -> Result<View, String> {
     off.retain(|id| !id.starts_with("swap-")); // swaps have their own tab
     let used = s.totals.used();
     Ok(View { used, total: s.totals.total, breakdown: breakdown(used, &s.procs, &win_memory::measure(&s.procs)), items: s.items, off })
+}
+
+/// The screen with the mouse pointer on it. Windows gives its real pixels only after `App::new`.
+pub fn screen() -> Option<Screen> {
+    unsafe {
+        let mut pointer = POINT::default();
+        GetCursorPos(&mut pointer);
+        let monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut dpi, mut same) = (0, 0);
+        if GetMonitorInfoW(monitor, &mut info) == 0 || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) != 0 {
+            return None;
+        }
+        let mut frame = RECT::default();
+        AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, WS_EX_WINDOWEDGE, dpi);
+        let free = info.rcWork;
+        Some(Screen { at: (free.left, free.top), size: (free.right - free.left, free.bottom - free.top), frame: (frame.right - frame.left, frame.bottom - frame.top), scale: dpi as f32 / 96.0 })
+    }
 }
 
 /// `--off <name>...` and `--on <name>...`, run as administrator by `turn_off` and `turn_on` below.

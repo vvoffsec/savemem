@@ -1,5 +1,5 @@
 //! Example data, so that the window can be worked on without Windows. Nothing is turned off.
-use crate::{Report, Swap, SwapState, View};
+use crate::{Report, Screen, Swap, SwapState, View};
 use savemem::{breakdown::{Measured, breakdown}, catalog, report::{self, Group, Item, Mem, When}};
 use std::{collections::HashMap, sync::Mutex, thread::sleep, time::Duration};
 
@@ -34,6 +34,10 @@ pub fn look() -> Result<View, String> {
     Ok(View {
         used, total: gb(15.8), items: items().into_iter().filter(|i| !off.contains(&i.id)).collect(), off, breakdown: breakdown(used, &procs, &measured),
     })
+}
+
+pub fn screen() -> Option<Screen> {
+    None
 }
 
 pub fn helper(_: &[String]) -> Option<i32> {

@@ -23,6 +23,26 @@ pub struct View {
     pub breakdown: Breakdown,
 }
 
+/// The part of the screen that the taskbar leaves free, and what the title bar and the borders add to a window. In pixels of the
+/// screen, `scale` of them to one of the window's own.
+pub struct Screen {
+    pub at: (i32, i32),
+    pub size: (i32, i32),
+    pub frame: (i32, i32),
+    pub scale: f32,
+}
+
+/// Where the window opens, and how large it is inside: as large as `wanted` if there is room, in the middle of the screen.
+fn fit(s: &Screen, wanted: (f32, f32)) -> ((i32, i32), (f32, f32)) {
+    let side = |at: i32, free: i32, frame: i32, wanted: f32| {
+        let inside = wanted.min(((free - frame) as f32 / s.scale).floor());
+        (at + ((free - frame - (inside * s.scale) as i32) / 2).max(0), inside)
+    };
+    let (x, width) = side(s.at.0, s.size.0, s.frame.0, wanted.0);
+    let (y, height) = side(s.at.1, s.size.1, s.frame.1, wanted.1);
+    ((x, y), (width, height))
+}
+
 /// What came of turning things off or on.
 #[derive(Default)]
 pub struct Report {
@@ -218,6 +238,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if args.iter().any(|a| a == "--swaps") {
         app.set_swaps(model(backend::swaps()));
     }
+    if let Some(s) = backend::screen() {
+        let ((x, y), (width, height)) = fit(&s, (app.get_first_width(), app.get_first_height()));
+        app.window().set_position(slint::PhysicalPosition::new(x, y));
+        app.window().set_size(slint::LogicalSize::new(width, height));
+    }
     let with = |f: fn(&App)| { let w = app.as_weak(); move || f(&w.unwrap()) };
     let weak = Rc::new(app.as_weak());
     let w = weak.clone();
@@ -246,3 +271,23 @@ fn main() -> Result<(), slint::PlatformError> {
     app.run()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_opens_inside_the_screen() {
+        let wanted = (976.0, 780.0);
+        // (free space, title bar and borders, scale): a small laptop, 1920x1080 at 150%, 1366x768, 1920x1080, and a second screen
+        for (at, size, frame, scale) in [
+            ((0, 0), (1280, 752), (16, 39), 1.0), ((0, 0), (1920, 1008), (22, 56), 1.5), ((0, 0), (1366, 720), (16, 39), 1.0),
+            ((0, 0), (1920, 1032), (16, 39), 1.0), ((-2560, 40), (2560, 1400), (26, 71), 2.0),
+        ] {
+            let ((x, y), (w, h)) = fit(&Screen { at, size, frame, scale }, wanted);
+            assert!(x >= at.0 && y >= at.1, "{size:?}");
+            assert!(x + (w * scale) as i32 + frame.0 <= at.0 + size.0 && y + (h * scale) as i32 + frame.1 <= at.1 + size.1, "{size:?}");
+            assert!(w == wanted.0 && h <= wanted.1 && h > 480.0, "{size:?}: {w} x {h}");
+        }
+        assert_eq!(fit(&Screen { at: (0, 0), size: (1920, 1032), frame: (16, 39), scale: 1.0 }, wanted), ((464, 106), wanted));
+    }
+}
