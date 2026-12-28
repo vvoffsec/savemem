@@ -88,6 +88,7 @@ try {
         Start-Sleep 300
         $used = foreach ($i in 1..7) {
             $f = "$dir\$step-$i.txt"
+            Remove-Item $f -ErrorAction Ignore # left over when the VM had to be reset in this step
             Run-Cli snapshot $f | Out-Null
             [long]((Get-Content $f)[1] -split "`t")[1]
             Start-Sleep 20
@@ -103,7 +104,11 @@ try {
             processes = @(Get-Process).Count
             windows = [long]($windows | Measure-Object WorkingSetPrivate -Sum).Sum
             winrust = [long]($winrust | Measure-Object WorkingSetPrivate -Sum).Sum
-            parts = (@($windows) + @($winrust) | ForEach-Object { "$($_.Name) $([math]::Round($_.WorkingSetPrivate / 1MB, 1)) MB" }) -join ', '
+            # Memory that a program holds even while Windows keeps it out of RAM: the fairer number for one that sits idle.
+            windowsCommit = [long]($windows | Measure-Object PrivateBytes -Sum).Sum
+            winrustCommit = [long]($winrust | Measure-Object PrivateBytes -Sum).Sum
+            commit = [long](Get-CimInstance Win32_PerfRawData_PerfOS_Memory).CommittedBytes
+            parts = (@($windows) + @($winrust) | ForEach-Object { "$($_.Name) $([math]::Round($_.WorkingSetPrivate / 1MB, 1)) MB ($([math]::Round($_.PrivateBytes / 1MB, 1)) committed)" }) -join ', '
             config = $config
             problems = @()
         }
@@ -121,6 +126,7 @@ try {
             $all = & "$env:ProgramFiles\rs-search\rs.exe" explorer.exe 2>&1 | Out-String
             $ErrorActionPreference = 'Stop'
             Say "rs zebraproof: $found`nrs explorer.exe: $all"
+            Say "Right after searching: $(& $of @('rs', 'rs-launcher') | ForEach-Object { "$($_.Name) $([math]::Round($_.WorkingSetPrivate / 1MB, 1)) MB ($([math]::Round($_.PrivateBytes / 1MB, 1)) committed)" })"
             if ($found -notmatch 'zebraproof\.txt') { $r.problems += 'the new search did not find a new file' }
             if ($all -notmatch 'Windows\\explorer\.exe') { $r.problems += 'the new search did not find explorer.exe' }
             Remove-Item "$dir\zebraproof.txt"

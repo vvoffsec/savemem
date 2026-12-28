@@ -2,7 +2,7 @@
 
 usage: host.py <windows.iso> <test files folder> <output folder>
 """
-import json, os, re, shutil, socket, subprocess, sys, threading, time
+import hashlib, json, os, re, shutil, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,7 +11,7 @@ work = os.path.abspath("vm")
 os.makedirs(work, exist_ok=True)
 os.makedirs(out, exist_ok=True)
 end = threading.Event()
-state = {"last": time.time(), "failed": [], "done": False}
+state = {"last": time.time(), "installed": False, "failed": [], "done": False}
 
 
 class Qmp:
@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
         url = urlsplit(self.path)
         name = re.sub(r"[^\w.-]", "_", parse_qs(url.query).get("name", ["x"])[0])
-        state["last"] = time.time()
+        state.update(last=time.time(), installed=True)
         if url.path == "/log":
             print(body, flush=True)
             with open(f"{out}/log.txt", "a") as f:
@@ -88,10 +88,10 @@ def summary():
         middle = sum(base) / len(base)
         lines += [f"Windows as it comes used {mb(middle)} on average, between {mb(min(base))} and {mb(max(base))} over {len(base)} restarts. "
                   f"A difference smaller than about {mb(max(base) - min(base))} may be chance.", "",
-                  "| After a restart | In use | Difference | Processes | Windows' own part | WinRust's part |", "|---|---|---|---|---|---|"]
+                  "| After a restart | In use | Difference | Committed | Windows' own part | WinRust's part |", "|---|---|---|---|---|---|"]
         for s, x in r.items():
             diff = "" if s.startswith(("before", "after")) else f"{(x['used'] - middle) / 2**20:+.0f} MB"
-            lines.append(f"| {s} | {mb(x['used'])} | {diff} | {x['processes']} | {mb(x['windows'])} | {mb(x['winrust'])} |")
+            lines.append(f"| {s} | {mb(x['used'])} | {diff} | {mb(x['commit'])} | {mb(x['windows'])}, {mb(x['windowsCommit'])} committed | {mb(x['winrust'])}, {mb(x['winrustCommit'])} committed |")
         lines += ["", "The parts of each step:"] + [f"- {s}: {x['parts']}" for s, x in r.items()]
     problems = [f"{s}: {p}" for s, x in r.items() for p in x["problems"]] + state["failed"]
     problems += [f"{s} is missing" for s in plan if s not in r]
@@ -102,16 +102,22 @@ def summary():
     return problems
 
 
-if __name__ == "__main__":
-    subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-J", "-r", "-V", "SMTEST", "-o", f"{work}/test.iso", files], check=True)
+ACCEL = os.environ.get("VM_ACCEL", "kvm")
+PAUSE = float(os.environ.get("VM_PAUSE", "120"))  # seconds between two looks at the VM
+
+
+def start(attempt):
+    """A new VM with an empty disk."""
+    global qmp
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", f"{work}/disk.qcow2", "80G"], check=True)
     shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", f"{work}/vars.fd")
-    server = ThreadingHTTPServer(("127.0.0.1", 8099), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    accel = os.environ.get("VM_ACCEL", "kvm")
-    cpu = "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time" if accel == "kvm" else "max"
+    if os.path.exists(f"{work}/qmp"):
+        os.remove(f"{work}/qmp")
+    # The options that make Windows faster in a VM may also be what freezes it now and then, so a second try goes without them.
+    cpu = "max" if ACCEL != "kvm" else "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time" if attempt == 1 else "host"
+    print(f"--- VM number {attempt}, -cpu {cpu}", flush=True)
     vm = subprocess.Popen([
-        "qemu-system-x86_64", "-machine", f"q35,accel={accel}", "-cpu", cpu, "-smp", "4", "-m", os.environ.get("VM_MB", "8192"),
+        "qemu-system-x86_64", "-machine", f"q35,accel={ACCEL}", "-cpu", cpu, "-smp", "4", "-m", os.environ.get("VM_MB", "8192"),
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
         "-drive", f"if=pflash,format=raw,file={work}/vars.fd",
         "-drive", f"if=none,id=disk,file={work}/disk.qcow2,cache=unsafe,discard=unmap", "-device", "ide-hd,drive=disk,bus=ide.0,bootindex=1",
@@ -124,18 +130,51 @@ if __name__ == "__main__":
     for _ in range(int(os.environ.get("VM_KEYS", "20"))):
         qmp("send-key", keys=[{"type": "qcode", "data": "ret"}])
         time.sleep(1)
-    n = 0
-    while not end.wait(120):
+    state["last"] = time.time()
+    return vm
+
+
+if __name__ == "__main__":
+    subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-J", "-r", "-V", "SMTEST", "-o", f"{work}/test.iso", files], check=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 8099), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    attempt, resets, n, same, before = 1, 0, 0, 0, None
+    vm = start(attempt)
+    while not end.wait(PAUSE):
         n += 1
-        qmp.shot(f"progress-{n:03}")
+        name = f"progress-{n:03}"
+        qmp.shot(name)
+        with open(f"{out}/{name}.png", "rb") as f:
+            picture = hashlib.sha256(f.read()).digest()
+        same = same + 1 if picture == before else 0
+        before = picture
+        quiet = (time.time() - state["last"]) / PAUSE
         if vm.poll() is not None:
             state["failed"].append("the VM stopped by itself")
             break
-        if time.time() - state["last"] > float(os.environ.get("VM_QUIET", "3600")):
-            state["failed"].append("the VM sent nothing for too long; the last progress picture shows where it got stuck")
-            break
-    qmp.shot("last")
-    vm.kill()
+        # Windows Setup always has something moving, so a picture that stands still for ten minutes is a frozen VM.
+        if not state["installed"] and (same >= 5 or quiet > 35):
+            print(f"--- Frozen during the install at {name}: {qmp('query-status')}", flush=True)
+            if attempt == 3:
+                state["failed"].append("the VM froze during the install three times")
+                break
+            vm.kill()
+            vm.wait()
+            attempt, same, before = attempt + 1, 0, None
+            vm = start(attempt)
+        # Every step sends something at least every 15 minutes. After a reset, guest.ps1 does the same step again.
+        elif state["installed"] and quiet > 13:
+            print(f"--- No answer for a while at {name}: {qmp('query-status')}", flush=True)
+            if resets == 3:
+                state["failed"].append("the VM stopped answering too often; the last progress picture shows where")
+                break
+            resets += 1
+            qmp("system_reset")
+            state["last"] = time.time()
+    if vm.poll() is None:
+        qmp.shot("last")
+        vm.kill()
+    print(f"--- VMs started: {attempt}, resets: {resets}", flush=True)
     if not state["done"] and not state["failed"]:
         state["failed"].append("the test did not finish")
     sys.exit(bool(summary()))
