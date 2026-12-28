@@ -1,0 +1,9 @@
+SaveMem is built from WinRust (https://github.com/HuhDept/WinRust), Copyright (c) 2026 Lemxy, used under the MIT License
+(LICENSE-MIT) or the Apache License 2.0 (LICENSE-APACHE).
+
+Taken from WinRust and changed: most of the list of services and settings (plugins/debloat, common/src/tweaks.rs), the service
+calls (common/src/svc.rs), the "off" flag of startup apps (common/src/startup.rs), and the idea of the undo file. The memory
+report, the snapshots and the undo code are new.
+
+The window is made with Slint (https://slint.dev), Copyright (c) SixtyFPS GmbH, used under the Slint Royalty-free Desktop, Mobile,
+and Web Applications License. THIRD-PARTY-LICENSES.txt has the licenses of everything else that is built into the programs.

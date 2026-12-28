@@ -1,0 +1,9 @@
+//! What the window (`main.rs`) and the command line (`bin/cli.rs`) share.
+pub mod catalog;
+pub mod engine;
+pub mod journal;
+pub mod report;
+#[cfg(windows)]
+pub mod ops;
+#[cfg(windows)]
+pub mod win;

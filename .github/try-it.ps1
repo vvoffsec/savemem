@@ -1,0 +1,40 @@
+# Runs the real programs on GitHub's Windows machine, which is deleted afterwards. Don't run this on your own PC.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'This script is only for the automatic builds.' }
+$cli = "$PWD/target/release/savemem-cli.exe"
+function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
+function Cli { & $cli @args; Check ($LASTEXITCODE -eq 0) "savemem-cli $args" }
+
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+function Look {
+    "store-background=$((Get-ItemProperty $policy -ErrorAction Ignore).LetAppsRunInBackground)"
+    Get-Service | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.StartType)" }
+}
+Cli report
+
+# A startup app and a running service that this machine surely has.
+New-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name TryIt -Value 'C:\nowhere\tryit.exe' -Force | Out-Null
+Set-Service Spooler -StartupType Automatic; Start-Service Spooler
+$before = Look
+$names = 'Spooler', 'store-background', 'startup:TryIt'
+
+Cli off @names
+Check (-not (Compare-Object $before (Look))) 'without --yes nothing changes'
+
+Cli off @names --yes
+Check ((Get-Service Spooler).StartType -eq 'Disabled') 'the service is disabled'
+Check ((Get-Service Spooler).Status -eq 'Stopped') 'the service is stopped'
+Check ((Get-ItemProperty $policy).LetAppsRunInBackground -eq 2) 'the setting is off'
+Cli status
+
+Cli undo
+$diff = Compare-Object $before (Look)
+$diff | Out-String | Write-Host
+Check (-not $diff) 'undo put everything back'
+
+# The window opens and stays open.
+$app = Start-Process "$PWD/target/release/SaveMem.exe" -PassThru
+Start-Sleep 8
+Check (-not $app.HasExited) 'the window is open'
+$app.Refresh(); "The window uses $([int]($app.PrivateMemorySize64 / 1MB)) MB"
+$app.Kill()

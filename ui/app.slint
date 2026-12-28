@@ -1,0 +1,449 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+
+export struct Row {
+    id: string,
+    title: string,
+    detail: string,
+    mem: string,
+    on: bool,
+    // The group's title on its first row, else empty.
+    header: string,
+    last: bool,
+}
+
+global Look {
+    // A question is open: the Tab key stays inside it.
+    in-out property <bool> modal;
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> ground: dark ? #121A17 : #EDF1EF;
+    out property <color> card: dark ? #1C2622 : #FFFFFF;
+    out property <color> ink: dark ? #ECF3F0 : #15201C;
+    out property <color> soft: dark ? #A9BAB3 : #4A5B54;
+    out property <color> line: dark ? #33423C : #C9D3CE;
+    out property <color> edge: dark ? #80938B : #6F8079;
+    out property <color> go: dark ? #4FD3A2 : #0A6E4F;
+    out property <color> go-ink: dark ? #08251B : #FFFFFF;
+    out property <color> tint: dark ? #1D3C31 : #DDF1E8;
+    out property <color> used: dark ? #8FA39B : #2C3B36;
+    out property <color> free: dark ? #2B3833 : #D5DEDA;
+    out property <color> gain: dark ? #3EE0A2 : #2BC48C;
+    out property <color> warn: dark ? #3B2C10 : #FFF0D6;
+    out property <color> warn-ink: dark ? #FFDD9E : #5C3A00;
+}
+
+component Words inherits Text {
+    color: Look.ink;
+    font-size: 15px;
+}
+
+component Focus inherits Rectangle {
+    in property <bool> shown;
+    border-width: shown ? 3px : 0px;
+    border-color: Look.go;
+    border-radius: 8px;
+}
+
+export enum Kind { plain, main, tab }
+
+component Push inherits Rectangle {
+    in property <string> text;
+    in property <string> spoken: text;
+    in property <Kind> kind;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> in-dialog;
+    callback clicked;
+    callback focused(length, length);
+    property <bool> filled: kind == Kind.main || (kind == Kind.tab && selected);
+    public function take-focus() { keys.focus(); }
+
+    accessible-role: button;
+    accessible-label: spoken;
+    accessible-enabled: enabled;
+    accessible-checkable: kind == Kind.tab;
+    accessible-checked: selected;
+    accessible-action-default => { if (enabled) { clicked(); } }
+
+    height: 44px;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width + 40px;
+    border-radius: 6px;
+    border-width: filled ? 0px : 1px;
+    border-color: Look.edge;
+    background: !enabled ? Look.free : kind == Kind.main ? Look.go : filled ? Look.ink : touch.has-hover ? Look.tint : transparent;
+    label := Words {
+        text: root.text;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-weight: root.kind == Kind.plain ? 400 : 600;
+        color: !root.enabled ? Look.soft : root.kind == Kind.main ? Look.go-ink : root.filled ? Look.ground : Look.ink;
+    }
+    keys := FocusScope {
+        enabled: root.enabled && Look.modal == root.in-dialog;
+        focus-changed-event => { if (self.has-focus) { root.focused(root.absolute-position.y, root.height); } }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    Focus { x: -4px; y: -4px; width: parent.width + 8px; height: parent.height + 8px; shown: keys.has-focus; }
+}
+
+component Tick inherits Rectangle {
+    in property <bool> on;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    border-width: on ? 0px : 1.5px;
+    border-color: Look.edge;
+    background: on ? Look.go : Look.card;
+    if root.on: Path {
+        width: 12px;
+        height: 9px;
+        viewbox-width: 12;
+        viewbox-height: 9;
+        stroke: Look.go-ink;
+        stroke-width: 2.2px;
+        commands: "M 1 4.5 L 4.5 8 L 11 1";
+    }
+}
+
+component ItemRow inherits Rectangle {
+    in property <Row> entry;
+    callback toggle;
+    callback focused(length, length);
+    background: entry.on ? Look.tint : touch.has-hover ? Look.ground : transparent;
+
+    accessible-role: checkbox;
+    accessible-label: entry.title + ", " + entry.mem;
+    accessible-description: entry.detail;
+    accessible-checkable: true;
+    accessible-checked: entry.on;
+    accessible-action-default => { toggle(); }
+
+    keys := FocusScope {
+        enabled: !Look.modal;
+        focus-changed-event => { if (self.has-focus) { root.focused(root.absolute-position.y, root.height); } }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.toggle(); return accept; }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle(); }
+        }
+    }
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+        VerticalLayout { alignment: center; Tick { on: root.entry.on; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Words { text: root.entry.title; font-weight: 600; overflow: elide; }
+            Words { text: root.entry.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+        }
+        Words { text: root.entry.mem; vertical-alignment: center; horizontal-alignment: right; }
+    }
+    if !root.entry.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
+    Focus { shown: keys.has-focus; }
+}
+
+component Page inherits ScrollView {
+    // Moves the page so that a row reached with the Tab key can be seen.
+    public function show(y: length, h: length) {
+        if (y < self.absolute-position.y) {
+            self.content-y += self.absolute-position.y - y + 12px;
+        } else if (y + h > self.absolute-position.y + self.height) {
+            self.content-y -= y + h - self.absolute-position.y - self.height + 12px;
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "SaveMem";
+    icon: @image-url("../assets/icon.png");
+    background: Look.ground;
+    default-font-family: "Segoe UI";
+    default-font-size: 15px;
+    preferred-width: 980px;
+    preferred-height: 760px;
+    min-width: 720px;
+    min-height: 480px;
+
+    in property <string> version;
+    in property <string> used-text: "Checking your PC";
+    in property <string> gain-text;
+    in property <float> used-part;
+    in property <float> gain-part;
+    in property <[Row]> rows;
+    in property <[Row]> off-rows;
+    in property <[Row]> programs;
+    in property <[Row]> picked;
+    in property <int> picked-count: picked.length;
+    in property <string> go-text;
+    in property <string> foot-text;
+    in property <string> problem;
+    in property <bool> restart;
+    in property <string> busy;
+    in-out property <int> tab;
+    in-out property <bool> asking;
+    in-out property <bool> about;
+
+    callback toggle(string);
+    callback turn-off;
+    callback turn-on(string);
+    callback turn-on-all;
+    callback refresh;
+    callback close-problem;
+    callback dark-mode(bool);
+    dark-mode(d) => { Look.dark = d; }
+
+    VerticalLayout {
+        VerticalLayout {
+            vertical-stretch: 0;
+            padding: 28px;
+            padding-top: 22px;
+            padding-bottom: 18px;
+            spacing: 14px;
+            HorizontalLayout {
+                height: 36px;
+                spacing: 24px;
+                Words {
+                    text: root.used-text;
+                    font-size: 26px;
+                    font-weight: 600;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                Words { text: root.gain-text; color: Look.soft; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: bottom; overflow: elide; }
+            }
+            bar := Rectangle {
+                height: 28px;
+                border-radius: 6px;
+                clip: true;
+                background: Look.free;
+                accessible-role: image;
+                accessible-label: root.used-text + ". " + root.gain-text;
+                Rectangle { x: 0; width: bar.width * (root.used-part - root.gain-part); background: Look.used; }
+                Rectangle { x: bar.width * (root.used-part - root.gain-part); width: bar.width * root.gain-part; background: Look.gain; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Push { text: "Can turn off"; kind: Kind.tab; selected: root.tab == 0; clicked => { root.tab = 0; } }
+                Push { text: root.off-rows.length > 0 ? "Turned off (" + root.off-rows.length + ")" : "Turned off"; kind: Kind.tab; selected: root.tab == 1; clicked => { root.tab = 1; } }
+                Push { text: "Biggest programs"; kind: Kind.tab; selected: root.tab == 2; clicked => { root.tab = 2; } }
+                Rectangle { horizontal-stretch: 1; }
+                Push { text: "Check again"; enabled: root.busy == ""; clicked => { root.refresh(); } }
+                Push { text: "About"; clicked => { root.about = true; } }
+            }
+            if root.problem != "": Rectangle {
+                background: Look.warn;
+                border-radius: 8px;
+                accessible-role: text;
+                accessible-label: root.problem;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 16px;
+                    spacing: 16px;
+                    Words { text: root.problem; color: Look.warn-ink; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    Push { text: "Close"; clicked => { root.close-problem(); } }
+                }
+            }
+        }
+
+        if root.tab == 0: page := Page {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-bottom: 20px;
+                alignment: start;
+                if root.rows.length == 0 && root.busy == "": Words { text: "Everything on SaveMem's list is already off."; color: Look.soft; }
+                for row in root.rows: VerticalLayout {
+                    if row.header != "": VerticalLayout {
+                        padding-top: 4px;
+                        padding-bottom: 8px;
+                        Words { text: row.header; font-size: 16px; font-weight: 600; }
+                    }
+                    Rectangle {
+                        background: Look.card;
+                        border-width: 1px;
+                        border-color: Look.line;
+                        border-top-left-radius: row.header != "" ? 8px : 0px;
+                        border-top-right-radius: row.header != "" ? 8px : 0px;
+                        border-bottom-left-radius: row.last ? 8px : 0px;
+                        border-bottom-right-radius: row.last ? 8px : 0px;
+                        clip: true;
+                        ItemRow { entry: row; toggle => { root.toggle(row.id); } focused(y, h) => { page.show(y, h); } }
+                    }
+                    if row.last: Rectangle { height: 20px; }
+                }
+            }
+        }
+
+        if root.tab == 1: off-page := Page {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-bottom: 20px;
+                spacing: 14px;
+                alignment: start;
+                if root.off-rows.length == 0: Words {
+                    text: "SaveMem hasn't turned anything off. What you turn off shows up here, so you can turn it back on.";
+                    color: Look.soft;
+                    wrap: word-wrap;
+                }
+                if root.restart: Rectangle {
+                    background: Look.warn;
+                    border-radius: 8px;
+                    accessible-role: text;
+                    accessible-label: restart-words.text;
+                    VerticalLayout { padding: 12px; padding-left: 16px; restart-words := Words { text: "Restart your PC to get the full effect."; color: Look.warn-ink; } }
+                }
+                if root.off-rows.length > 0: Rectangle {
+                    background: Look.card;
+                    border-width: 1px;
+                    border-color: Look.line;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        for row in root.off-rows: Rectangle {
+                            HorizontalLayout {
+                                padding: 12px;
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Words { text: row.title; font-weight: 600; overflow: elide; }
+                                    Words { text: row.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                                }
+                                Push { text: "Turn back on"; spoken: "Turn " + row.title + " back on"; enabled: root.busy == ""; clicked => { root.turn-on(row.id); } focused(y, h) => { off-page.show(y, h); } }
+                            }
+                            if !row.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
+                        }
+                    }
+                }
+                if root.off-rows.length > 1: HorizontalLayout {
+                    alignment: start;
+                    Push { text: "Turn everything back on"; enabled: root.busy == ""; clicked => { root.turn-on-all(); } focused(y, h) => { off-page.show(y, h); } }
+                }
+            }
+        }
+
+        if root.tab == 2: Page {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-bottom: 20px;
+                spacing: 12px;
+                alignment: start;
+                Words { text: "What uses the most memory right now. Close a program yourself to get its memory back."; color: Look.soft; wrap: word-wrap; }
+                Rectangle {
+                    background: Look.card;
+                    border-width: 1px;
+                    border-color: Look.line;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        for row in root.programs: Rectangle {
+                            accessible-role: text;
+                            accessible-label: row.title + ", " + row.mem + ", " + row.detail;
+                            HorizontalLayout {
+                                padding: 10px;
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                Words { text: row.title; font-weight: 600; overflow: elide; }
+                                Words { text: row.detail; color: Look.soft; horizontal-stretch: 1; }
+                                Words { text: row.mem; }
+                            }
+                            if !row.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.tab == 0: Rectangle {
+            background: Look.card;
+            Rectangle { y: 0; height: 1px; background: Look.line; }
+            HorizontalLayout {
+                padding: 14px;
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 16px;
+                Words { text: root.foot-text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Push { text: root.go-text; kind: Kind.main; enabled: root.picked-count > 0 && root.busy == ""; clicked => { root.asking = true; } }
+            }
+        }
+    }
+
+    property <bool> modal: root.asking || root.about || root.busy != "";
+    changed modal => { Look.modal = root.modal; }
+    if root.modal: Rectangle {
+        init => { Look.modal = true; }
+        background: #0A120F8C;
+        TouchArea { }
+        dialog := Rectangle {
+            width: min(560px, root.width - 56px);
+            height: min(self.preferred-height, root.height - 56px);
+            background: Look.card;
+            border-radius: 12px;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: root.busy != "" ? root.busy : root.asking ? root.go-text + "?" : "About SaveMem";
+            FocusScope {
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Escape && root.busy == "") { root.asking = false; root.about = false; return accept; }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
+                    Words { text: root.busy != "" ? root.busy : root.asking ? root.go-text + "?" : "SaveMem " + root.version; font-size: 22px; font-weight: 600; wrap: word-wrap; }
+                    if root.busy != "": Words { text: "If Windows asks for permission, choose Yes. This can take a few seconds."; color: Look.soft; wrap: word-wrap; }
+                    if root.asking && root.busy == "": ScrollView {
+                        vertical-stretch: 1;
+                        preferred-height: list.preferred-height;
+                        list := VerticalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            for row in root.picked: VerticalLayout {
+                                Words { text: row.title; font-weight: 600; overflow: elide; }
+                                Words { text: row.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                    if root.asking && root.busy == "": Words { text: "You can turn " + (root.picked-count == 1 ? "this" : "these") + " back on at any time. Windows may ask for your permission."; wrap: word-wrap; }
+                    if root.about && root.busy == "": Words {
+                        text: "Shows what uses memory, turns off what you pick, and can turn it back on. It uses no internet and removes no apps.\n\nFree and open source (MIT or Apache 2.0). Built from WinRust. The window is made with Slint (slint.dev).";
+                        wrap: word-wrap;
+                    }
+                    if root.busy == "": HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        close := Push {
+                            in-dialog: true;
+                            text: root.asking ? (root.picked-count == 1 ? "Keep it on" : "Keep them on") : "Close";
+                            init => { self.take-focus(); }
+                            clicked => { root.asking = false; root.about = false; }
+                        }
+                        if root.asking: Push { in-dialog: true; text: root.go-text; kind: Kind.main; clicked => { root.asking = false; root.turn-off(); } }
+                    }
+                }
+            }
+        }
+    }
+}

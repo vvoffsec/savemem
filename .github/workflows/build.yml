@@ -1,0 +1,52 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update; rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Turn items off and back on, on this throwaway machine
+        shell: pwsh
+        run: ./.github/try-it.ps1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: SaveMem
+          if-no-files-found: error
+          path: |
+            target/release/SaveMem.exe
+            target/release/savemem-cli.exe
+            NOTICE
+            LICENSE-MIT
+            LICENSE-APACHE
+            THIRD-PARTY-LICENSES.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n SaveMem -D out
+          mkdir up && find out -type f -exec mv {} up/ \;
+          cd up && sha256sum *.exe > SHA256SUMS.txt
+          gh release create "$TAG" * -R "$GITHUB_REPOSITORY" --draft --title "SaveMem $TAG" --notes "Download SaveMem.exe and open it. savemem-cli.exe is the command line version."
