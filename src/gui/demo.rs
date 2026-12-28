@@ -1,12 +1,15 @@
 //! Example data, so that the window can be worked on without Windows. Nothing is turned off.
 use crate::{Report, Swap, SwapState, View};
-use savemem::{catalog, report::{self, Group, Item, Mem, When}};
-use std::{sync::Mutex, thread::sleep, time::Duration};
+use savemem::{breakdown::{Measured, breakdown}, catalog, report::{self, Group, Item, Mem, When}};
+use std::{collections::HashMap, sync::Mutex, thread::sleep, time::Duration};
+
+fn m(x: u64) -> u64 {
+    x << 20
+}
 
 static OFF: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 fn items() -> Vec<Item> {
-    let m = |x: u64| x << 20;
     let mut v: Vec<Item> = [("DiagTrack", 31), ("MapsBroker", 6), ("WSearch", 86), ("Spooler", 12)].iter()
         .filter_map(|(n, x)| catalog::SERVICES.iter().find(|s| s.name == *n).map(|s| report::service_item(s, Mem::Own(m(*x))))).collect();
     let procs = [("Widgets.exe", 148), ("msedge.exe", 212), ("Discord.exe", 384)].map(|(n, x)| report::Proc { pid: 1, name: n.into(), private: m(x), working: 0 });
@@ -22,9 +25,14 @@ pub fn look() -> Result<View, String> {
     let off = OFF.lock().unwrap().clone();
     let freed: u64 = items().iter().filter(|i| off.contains(&i.id) && i.when == When::Now).map(|i| i.mem.bytes()).sum();
     let gb = |x: f64| (x * 1073741824.0) as u64;
+    let used = gb(9.4) - freed;
+    let procs: Vec<report::Proc> = [
+        ("chrome.exe", 1890), ("llama-server.exe", 210), ("claude.exe", 640), ("claude.exe", 330), ("Discord.exe", 384), ("msedge.exe", 212), ("Widgets.exe", 148), ("explorer.exe", 121),
+        ("SearchIndexer.exe", 86), ("svchost.exe", 410), ("MemCompression", 620),
+    ].iter().enumerate().map(|(pid, (name, x))| report::Proc { pid: pid as u32, name: name.to_string(), private: m(*x), working: m(*x) }).chain((100..130).map(|pid| report::Proc { pid, name: format!("small-{pid}.exe"), private: m(9), working: m(9) })).collect();
+    let measured = Measured { files: HashMap::from([(0, m(140)), (1, m(1710)), (2, m(60))]), common: m(190), pools: m(730), drivers: m(60), cache: m(120), tables: m(190), held: m(310), graphics: m(540), unsaved: m(70) };
     Ok(View {
-        used: gb(9.4) - freed, total: gb(15.8), items: items().into_iter().filter(|i| !off.contains(&i.id)).collect(), off,
-        programs: vec![("chrome.exe".into(), 24, 1890 << 20), ("Discord.exe".into(), 6, 384 << 20), ("msedge.exe".into(), 9, 212 << 20), ("explorer.exe".into(), 1, 121 << 20)],
+        used, total: gb(15.8), items: items().into_iter().filter(|i| !off.contains(&i.id)).collect(), off, breakdown: breakdown(used, &procs, &measured),
     })
 }
 

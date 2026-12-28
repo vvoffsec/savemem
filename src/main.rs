@@ -7,7 +7,7 @@ mod backend;
 #[path = "gui/demo.rs"]
 mod backend; // example data, to work on the look without Windows
 
-use savemem::{catalog, report::{Item, Mem, When, mb}};
+use savemem::{breakdown::Breakdown, catalog, report::{Item, Mem, When, mb}};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
 
@@ -20,8 +20,7 @@ pub struct View {
     pub items: Vec<Item>,
     /// Names of what SaveMem turned off.
     pub off: Vec<String>,
-    /// (name, number of processes, bytes)
-    pub programs: Vec<(String, usize, u64)>,
+    pub breakdown: Breakdown,
 }
 
 /// What came of turning things off or on.
@@ -40,6 +39,8 @@ struct State {
 
 /// The memory map in `ui/map.slint` has this many squares.
 const SQUARES: u64 = 512;
+/// Programs with a row of their own. The others share one.
+const PROGRAMS: usize = 25;
 
 /// The squares that `bytes` take. Anything that uses memory gets at least one.
 fn squares(bytes: u64, total: u64) -> i32 {
@@ -124,11 +125,18 @@ fn draw(app: &App, s: &State) {
     }
     app.set_off_count(v.off.len() as i32);
     app.set_off_rows(model(v.off.iter().map(|id| Row { id: id.into(), title: catalog::title(id).into(), detail: off_detail(id, &s.freed).into(), ..Default::default() }).collect()));
-    let largest = v.programs.first().map_or(1, |p| p.2.max(1));
-    app.set_programs(model(v.programs.iter().take(25).map(|(name, c, b)| Row {
-        title: name.into(), detail: if *c > 1 { format!("{c} processes").into() } else { "".into() }, mem: mb(*b).into(),
-        squares: squares(*b, v.total), part: *b as f32 / largest as f32, ..Default::default()
-    }).collect()));
+    let b = &v.breakdown;
+    let row = |title: &str, detail: String, bytes: u64, of: u64| Row {
+        title: title.into(), detail: detail.into(), mem: mb(bytes).into(), squares: squares(bytes, v.total), part: bytes as f32 / of.max(1) as f32, ..Default::default()
+    };
+    app.set_parts(model(b.parts.iter().map(|p| row(p.title, p.detail.clone(), p.bytes, v.used)).collect()));
+    let largest = b.programs.first().map_or(1, |p| p.bytes);
+    let (shown, small) = b.programs.split_at(b.programs.len().min(PROGRAMS));
+    let mut programs: Vec<Row> = shown.iter().map(|p| row(&p.name, p.note(), p.bytes, largest)).collect();
+    if !small.is_empty() {
+        programs.push(row(&format!("{} smaller ones", small.len()), String::new(), small.iter().map(|p| p.bytes).sum(), largest));
+    }
+    app.set_programs(model(programs));
 }
 
 /// What the bar says when the work is done: a title, and a line below it.
@@ -193,7 +201,7 @@ fn go(app: &App, working: &str, work: impl FnOnce() -> Report + Send + 'static) 
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { view: View { used: 0, total: 0, items: vec![], off: vec![], programs: vec![] }, picked: HashSet::new(), freed: HashMap::new() });
+    static STATE: RefCell<State> = RefCell::new(State { view: View { used: 0, total: 0, items: vec![], off: vec![], breakdown: Breakdown::default() }, picked: HashSet::new(), freed: HashMap::new() });
 }
 
 fn main() -> Result<(), slint::PlatformError> {

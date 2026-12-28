@@ -147,6 +147,55 @@ component ItemRow inherits Rectangle {
     Focus { shown: keys.has-focus; }
 }
 
+// Something that uses memory: its name, a bar and the amount.
+component UseRow inherits Rectangle {
+    in property <Row> entry;
+    in property <int> place; // in the list; the bars grow one after the other
+    in property <bool> stacked; // the words below the name instead of next to it
+    property <bool> here;
+    init => { here = true; }
+    border-radius: 8px;
+    background: over.has-hover ? Look.raised : Look.raised.with-alpha(0);
+    animate background { duration: Motion.touch; }
+    accessible-role: text;
+    accessible-label: entry.title + ", " + entry.mem + ". " + entry.detail;
+    over := TouchArea { changed has-hover => { if (self.has-hover) { Peek.show(root.entry.title, root.entry.squares); } else { Peek.hide(root.entry.title); } } }
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 16px;
+        if root.stacked: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Words { text: root.entry.title; font-size: 15px; overflow: elide; }
+            Words { text: root.entry.detail; font-size: 13px; color: Look.soft; wrap: word-wrap; }
+        }
+        if !root.stacked: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+            Words { text: root.entry.title; font-size: 15px; overflow: elide; vertical-alignment: center; }
+            Words { text: root.entry.detail; font-size: 13px; color: Look.soft; horizontal-stretch: 1; vertical-alignment: center; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 240px;
+                height: 6px;
+                Rectangle {
+                    x: 0;
+                    width: root.here ? max(3px, parent.width * root.entry.part) : 0px;
+                    border-radius: 2px;
+                    background: over.has-hover ? Look.peek : Look.used;
+                    animate width { duration: Motion.count; delay: min(root.place, 12) * 20ms; easing: Motion.ease; }
+                    animate background { duration: Motion.touch; }
+                }
+            }
+        }
+        Words { width: 72px; text: root.entry.mem; font-size: 15px; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
 component Card inherits Rectangle {
     background: Look.card;
     border-width: 1px;
@@ -255,6 +304,8 @@ export component App inherits Window {
     in property <[Row]> off-rows;
     in property <int> off-count;
     in property <[Swap]> swaps;
+    // Where all the memory in use goes, and then its largest part program by program.
+    in property <[Row]> parts;
     in property <[Row]> programs;
     in property <[Row]> picked;
     in property <int> picked-count;
@@ -405,7 +456,7 @@ export component App inherits Window {
                     spacing: 28px;
                     t0 := Tab { text: "Can turn off"; count: root.item-count > 0 ? root.item-count : ""; selected: root.tab == 0; clicked => { root.choose(0); } }
                     t1 := Tab { text: "Turned off"; count: root.off-count > 0 ? root.off-count : ""; selected: root.tab == 1; clicked => { root.choose(1); } }
-                    t2 := Tab { text: "Biggest programs"; selected: root.tab == 2; clicked => { root.choose(2); } }
+                    t2 := Tab { text: "Where it goes"; selected: root.tab == 2; clicked => { root.choose(2); } }
                     if root.swaps.length > 0: Tab {
                         text: "Lighter versions";
                         selected: root.tab == 3;
@@ -556,37 +607,23 @@ export component App inherits Window {
                 padding-bottom: 32px;
                 spacing: 12px;
                 alignment: start;
-                Words { text: "What uses the most memory right now. Close a program yourself to get its memory back."; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                Words { text: "All the memory in use, part by part. Point at a row to see its share above."; font-size: 14px; color: Look.soft; wrap: word-wrap; }
                 Card {
                     VerticalLayout {
                         padding: 4px;
-                        for row[n] in root.programs: program := Rectangle {
-                            property <bool> here;
-                            init => { here = true; }
-                            height: 40px;
-                            border-radius: 8px;
-                            background: over.has-hover ? Look.raised : Look.raised.with-alpha(0);
-                            animate background { duration: Motion.touch; }
-                            accessible-role: text;
-                            accessible-label: row.title + ", " + row.mem + ", " + row.detail;
-                            over := TouchArea { changed has-hover => { if (self.has-hover) { Peek.show(row.title, row.squares); } else { Peek.hide(row.title); } } }
-                            Words { x: 12px; width: parent.width * 0.3 - 20px; text: row.title; font-size: 15px; overflow: elide; }
-                            track := Rectangle {
-                                x: parent.width * 0.3;
-                                width: parent.width * 0.7 - 220px;
-                                height: 6px;
-                                Rectangle {
-                                    x: 0;
-                                    width: program.here ? max(3px, parent.width * row.part) : 0px;
-                                    border-radius: 2px;
-                                    background: over.has-hover ? Look.peek : Look.used;
-                                    animate width { duration: Motion.count; delay: min(n, 12) * 20ms; easing: Motion.ease; }
-                                    animate background { duration: Motion.touch; }
-                                }
-                            }
-                            Words { x: parent.width - 204px; width: 100px; text: row.detail; font-size: 13px; color: Look.soft; horizontal-alignment: right; }
-                            Words { x: parent.width - 92px; width: 80px; text: row.mem; font-size: 15px; horizontal-alignment: right; }
-                        }
+                        for row[n] in root.parts: UseRow { entry: row; place: n; stacked: true; }
+                    }
+                }
+                Rectangle { height: 4px; }
+                VerticalLayout {
+                    spacing: 2px;
+                    Words { text: "Programs"; font-size: 14px; font-weight: 600; color: Look.soft; }
+                    Words { text: "Close one to get its memory back. Open files count too, so a number can be higher than in Task Manager."; font-size: 13px; color: Look.soft; wrap: word-wrap; }
+                }
+                Card {
+                    VerticalLayout {
+                        padding: 4px;
+                        for row[n] in root.programs: UseRow { entry: row; place: n; }
                     }
                 }
             }

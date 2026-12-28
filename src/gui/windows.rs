@@ -1,14 +1,15 @@
 //! The window's way to the real PC. The window itself runs without administrator rights; changes for the whole PC are made by a
 //! second, short run of this program (`helper`) that Windows asks the user about.
 use crate::{Report, View};
-use savemem::{engine::Sys, ops, report::{self, Item, Mem, When}, win};
+use savemem::{breakdown::breakdown, engine::Sys, ops, report::{Item, Mem, When}, win, win_memory};
 
 pub fn look() -> Result<View, String> {
     let s = ops::scan()?;
     let mut off: Vec<String> = ops::turned_off()?.into_iter().map(|(id, _)| id).collect();
     off.retain(|id| !s.items.iter().any(|i| i.id == *id)); // something else turned it on again
     off.retain(|id| !id.starts_with("swap-")); // swaps have their own tab
-    Ok(View { used: s.totals.total.saturating_sub(s.totals.available), total: s.totals.total, programs: report::by_name(&s.procs), items: s.items, off })
+    let used = s.totals.used();
+    Ok(View { used, total: s.totals.total, breakdown: breakdown(used, &s.procs, &win_memory::measure(&s.procs)), items: s.items, off })
 }
 
 /// `--off <name>...` and `--on <name>...`, run as administrator by `turn_off` and `turn_on` below.

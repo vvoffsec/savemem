@@ -25,6 +25,10 @@ The squares at the top are your PC's memory. Point at an item to see how many sq
 the squares shrink to dots when that memory is free again. If you switch off **Animation effects** in the Windows settings,
 SaveMem doesn't animate either.
 
+**Where it goes** splits all the memory in use into parts: your programs, Windows itself, compressed memory, graphics and so on. The
+parts add up to the number at the top. Programs count the files they have open too, such as an AI model, so a number can be higher
+than in Task Manager.
+
 ## What it can turn off
 
 - 18 Windows services, such as telemetry, Windows Search, printing and Xbox services. You only see the ones that are on.
