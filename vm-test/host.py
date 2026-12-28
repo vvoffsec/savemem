@@ -1,0 +1,141 @@
+"""Starts the throwaway Windows 11 VM, collects what guest.ps1 sends, and writes the summary.
+
+usage: host.py <windows.iso> <test files folder> <output folder>
+"""
+import json, os, re, shutil, socket, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+iso, files, out = sys.argv[1:4]
+work = os.path.abspath("vm")
+os.makedirs(work, exist_ok=True)
+os.makedirs(out, exist_ok=True)
+end = threading.Event()
+state = {"last": time.time(), "failed": [], "done": False}
+
+
+class Qmp:
+    def __init__(self, path):
+        for _ in range(100):
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(path)
+                break
+            except OSError:
+                time.sleep(0.2)
+        self.f = self.s.makefile("rw")
+        self.f.readline()
+        self.lock = threading.Lock()
+        self("qmp_capabilities")
+
+    def __call__(self, command, **arguments):
+        with self.lock:
+            self.f.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+            self.f.flush()
+            while line := self.f.readline():
+                m = json.loads(line)
+                if "return" in m or "error" in m:
+                    return m
+
+    def shot(self, name):
+        return self("screendump", filename=os.path.abspath(f"{out}/{name}.png"), format="png")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
+        url = urlsplit(self.path)
+        name = re.sub(r"[^\w.-]", "_", parse_qs(url.query).get("name", ["x"])[0])
+        state["last"] = time.time()
+        if url.path == "/log":
+            print(body, flush=True)
+            with open(f"{out}/log.txt", "a") as f:
+                f.write(body + "\n")
+        elif url.path == "/file":
+            with open(f"{out}/{name}", "w") as f:
+                f.write(body)
+        elif url.path == "/shot":
+            qmp.shot(name)
+        elif url.path == "/keys":  # "alt+spc n o t e": keys pressed one after the other, + = together
+            for combo in body.split():
+                qmp("send-key", keys=[{"type": "qcode", "data": k} for k in combo.split("+")])
+                time.sleep(0.4)
+        elif url.path in ("/fail", "/done"):
+            state["done"] |= url.path == "/done"
+            if url.path == "/fail":
+                print("FAILED:", body, flush=True)
+                state["failed"].append(body)
+            end.set()
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def summary():
+    what = open(f"{files}/what.txt").read().strip()
+    plan = {"search": ["before-1", "before-2", "search-off", "swap-search", "after-1"],
+            "desktop": ["before-1", "before-2", "swap-desktop", "both", "broken-desktop", "after-1"]}[what]
+    r = {}
+    for s in plan:
+        if os.path.exists(f"{out}/{s}.json"):
+            r[s] = json.load(open(f"{out}/{s}.json", encoding="utf-8-sig"))
+    mb = lambda b: f"{b / 2**20:.0f} MB"
+    lines = [f"# SaveMem's swaps in a clean Windows 11 VM: {what}", ""]
+    base = [r[s]["used"] for s in plan if s in r and s.startswith(("before", "after"))]
+    if base:
+        middle = sum(base) / len(base)
+        lines += [f"Windows as it comes used {mb(middle)} on average, between {mb(min(base))} and {mb(max(base))} over {len(base)} restarts. "
+                  f"A difference smaller than about {mb(max(base) - min(base))} may be chance.", "",
+                  "| After a restart | In use | Difference | Processes | Windows' own part | WinRust's part |", "|---|---|---|---|---|---|"]
+        for s, x in r.items():
+            diff = "" if s.startswith(("before", "after")) else f"{(x['used'] - middle) / 2**20:+.0f} MB"
+            lines.append(f"| {s} | {mb(x['used'])} | {diff} | {x['processes']} | {mb(x['windows'])} | {mb(x['winrust'])} |")
+        lines += ["", "The parts of each step:"] + [f"- {s}: {x['parts']}" for s, x in r.items()]
+    problems = [f"{s}: {p}" for s, x in r.items() for p in x["problems"]] + state["failed"]
+    problems += [f"{s} is missing" for s in plan if s not in r]
+    lines += ["", "## Problems", ""] + ([f"- {p}" for p in problems] or ["None."])
+    with open(f"{out}/summary.md", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+    return problems
+
+
+if __name__ == "__main__":
+    subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-J", "-r", "-V", "SMTEST", "-o", f"{work}/test.iso", files], check=True)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", f"{work}/disk.qcow2", "80G"], check=True)
+    shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", f"{work}/vars.fd")
+    server = ThreadingHTTPServer(("127.0.0.1", 8099), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    accel = os.environ.get("VM_ACCEL", "kvm")
+    cpu = "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time" if accel == "kvm" else "max"
+    vm = subprocess.Popen([
+        "qemu-system-x86_64", "-machine", f"q35,accel={accel}", "-cpu", cpu, "-smp", "4", "-m", os.environ.get("VM_MB", "8192"),
+        "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "-drive", f"if=pflash,format=raw,file={work}/vars.fd",
+        "-drive", f"if=none,id=disk,file={work}/disk.qcow2,cache=unsafe,discard=unmap", "-device", "ide-hd,drive=disk,bus=ide.0,bootindex=1",
+        "-drive", f"if=none,id=win,media=cdrom,readonly=on,file={iso}", "-device", "ide-cd,drive=win,bus=ide.1,bootindex=2",
+        "-drive", f"if=none,id=test,media=cdrom,readonly=on,file={work}/test.iso", "-device", "ide-cd,drive=test,bus=ide.2",
+        "-netdev", "user,id=net", "-device", "e1000e,netdev=net", "-device", "qemu-xhci", "-device", "usb-tablet",
+        "-vga", "std", "-display", "none", "-rtc", "base=localtime", "-qmp", f"unix:{work}/qmp,server=on,wait=off"])
+    qmp = Qmp(f"{work}/qmp")
+    # "Press any key to boot from CD", only the first time. Later the disk comes first.
+    for _ in range(int(os.environ.get("VM_KEYS", "20"))):
+        qmp("send-key", keys=[{"type": "qcode", "data": "ret"}])
+        time.sleep(1)
+    n = 0
+    while not end.wait(120):
+        n += 1
+        qmp.shot(f"progress-{n:03}")
+        if vm.poll() is not None:
+            state["failed"].append("the VM stopped by itself")
+            break
+        if time.time() - state["last"] > float(os.environ.get("VM_QUIET", "3600")):
+            state["failed"].append("the VM sent nothing for too long; the last progress picture shows where it got stuck")
+            break
+    qmp.shot("last")
+    vm.kill()
+    if not state["done"] and not state["failed"]:
+        state["failed"].append("the test did not finish")
+    sys.exit(bool(summary()))

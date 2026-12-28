@@ -12,12 +12,19 @@ pub trait Sys {
     fn read(&self, key: &str, name: &str) -> Val;
     /// `Val::Missing` deletes the value.
     fn write(&mut self, key: &str, name: &str, v: &Val) -> Result<(), String>;
+    fn has_key(&self, key: &str) -> bool;
+    /// Deletes a key and all in it. One that is gone already is fine.
+    fn delete_key(&mut self, key: &str) -> Result<(), String>;
+    /// Ends SaveMem's copies of the swapped programs, removes their files and tasks, and gives Windows its own part back.
+    fn swap_out(&mut self, name: &str) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Service(String),
     Reg { key: String, name: String, to: Val },
+    /// Makes a registry key that must not be there yet.
+    NewKey(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -28,7 +35,7 @@ pub enum Off {
     AlreadyOff,
 }
 
-fn old_of(sys: &dyn Sys, c: &Change) -> Result<Old, String> {
+pub(crate) fn old_of(sys: &dyn Sys, c: &Change) -> Result<Old, String> {
     match c {
         Change::Service(n) => {
             let (start, running) = sys.service(n).ok_or("this service is not on this PC")?;
@@ -39,6 +46,8 @@ fn old_of(sys: &dyn Sys, c: &Change) -> Result<Old, String> {
             (Val::Bin(b), Val::Bin(_)) if b.len() <= 64 => Ok(Old::Reg { key: key.clone(), name: name.clone(), val: Val::Bin(b) }),
             _ => Err("this setting has an unexpected type, so it was left alone".into()),
         },
+        Change::NewKey(key) if sys.has_key(key) => Err("another program already uses this setting, so it was left alone".into()),
+        Change::NewKey(key) => Ok(Old::NoKey { key: key.clone() }),
     }
 }
 
@@ -78,15 +87,7 @@ pub fn turn_off(sys: &mut dyn Sys, undo: &Path, id: &str, changes: &[Change]) ->
     journal::save(undo, &after)?;
     let mut still = false;
     for (i, (c, _)) in todo.iter().enumerate() {
-        let r = match c {
-            Change::Service(n) => sys.set_start(n, "disabled").map(|_| {
-                if sys.service(n).is_some_and(|s| s.1) {
-                    still |= !sys.stop(n);
-                }
-            }),
-            Change::Reg { key, name, to } => sys.write(key, name, to),
-        };
-        if let Err(e) = r {
+        if let Err(e) = apply(sys, c).map(|running| still |= running) {
             // take back what this item changed so far; if that works the undo file goes back too
             let back = todo[..i].iter().all(|(_, old)| restore(sys, old).is_ok());
             if back {
@@ -96,6 +97,18 @@ pub fn turn_off(sys: &mut dyn Sys, undo: &Path, id: &str, changes: &[Change]) ->
         }
     }
     Ok(if still { Off::StillRunning } else { Off::Done })
+}
+
+/// true = a service that is off now but still runs.
+pub(crate) fn apply(sys: &mut dyn Sys, c: &Change) -> Result<bool, String> {
+    match c {
+        Change::Service(n) => {
+            sys.set_start(n, "disabled")?;
+            Ok(sys.service(n).is_some_and(|s| s.1) && !sys.stop(n))
+        }
+        Change::Reg { key, name, to } => sys.write(key, name, to).map(|_| false),
+        Change::NewKey(_) => Ok(false), // comes into being with its first value
+    }
 }
 
 fn restore(sys: &mut dyn Sys, old: &Old) -> Result<(), String> {
@@ -111,6 +124,8 @@ fn restore(sys: &mut dyn Sys, old: &Old) -> Result<(), String> {
             Ok(())
         }
         Old::Reg { key, name, val } => sys.write(key, name, val),
+        Old::NoKey { key } => sys.delete_key(key),
+        Old::Swap { name, .. } => sys.swap_out(name),
     }
 }
 
@@ -168,6 +183,9 @@ mod tests {
             match v { Val::Missing => { self.reg.remove(&(k.into(), n.into())); } v => { self.reg.insert((k.into(), n.into()), v.clone()); } }
             Ok(())
         }
+        fn has_key(&self, k: &str) -> bool { self.reg.keys().any(|(x, _)| x == k) }
+        fn delete_key(&mut self, _: &str) -> Result<(), String> { unreachable!() }
+        fn swap_out(&mut self, _: &str) -> Result<(), String> { unreachable!() }
     }
 
     const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";

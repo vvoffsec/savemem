@@ -12,11 +12,11 @@ use windows_sys::Win32::{
     UI::Shell::*,
 };
 
-fn w(s: &str) -> Vec<u16> {
+pub(crate) fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-unsafe fn text(p: *const u16) -> String {
+pub(crate) unsafe fn text(p: *const u16) -> String {
     if p.is_null() {
         return String::new();
     }
@@ -188,7 +188,40 @@ fn split(path: &str) -> (HKEY, Vec<u16>) {
     match path.split_once('\\') {
         Some(("HKCU", s)) => (HKEY_CURRENT_USER, w(s)),
         Some(("HKLM", s)) => (HKEY_LOCAL_MACHINE, w(s)),
-        _ => unreachable!("catalog paths start with HKCU or HKLM"),
+        Some(("HKU", s)) => (HKEY_USERS, w(s)),
+        _ => unreachable!("catalog paths start with HKCU, HKLM or HKU"),
+    }
+}
+
+fn key_exists(root: HKEY, sub: &[u16]) -> bool {
+    unsafe {
+        let mut k = null_mut();
+        let rc = RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut k);
+        if rc == 0 {
+            RegCloseKey(k);
+        }
+        rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND
+    }
+}
+
+/// The settings of a user who is not signed in are not there: then "it is gone" must not pass for "it is put back".
+fn user_is_here(key: &str) -> Result<(), String> {
+    match key.split('\\').collect::<Vec<_>>()[..] {
+        ["HKU", sid, ..] if !key_exists(HKEY_USERS, &w(sid)) => Err("this belongs to another user of this PC, who must be signed in".into()),
+        _ => Ok(()),
+    }
+}
+
+/// Deletes the key if nothing is in it.
+fn prune(root: HKEY, sub: &str) -> bool {
+    unsafe {
+        let (mut k, mut keys, mut values) = (null_mut(), 1, 1);
+        if RegOpenKeyExW(root, w(sub).as_ptr(), 0, KEY_READ, &mut k) != 0 {
+            return false;
+        }
+        let rc = RegQueryInfoKeyW(k, null_mut(), null_mut(), null(), &mut keys, null_mut(), null_mut(), &mut values, null_mut(), null_mut(), null_mut(), null_mut());
+        RegCloseKey(k);
+        rc == 0 && keys == 0 && values == 0 && RegDeleteKeyW(root, w(sub).as_ptr()) == 0
     }
 }
 
@@ -268,9 +301,10 @@ impl Sys for Windows {
 
     fn read(&self, key: &str, name: &str) -> Val {
         let (root, sub) = split(key);
-        let (mut ty, mut len, mut buf) = (0, 256u32, [0u8; 256]);
+        let (mut ty, mut len, mut buf) = (0, 1024u32, [0u8; 1024]);
         match unsafe { RegGetValueW(root, sub.as_ptr(), w(name).as_ptr(), RRF_RT_ANY, &mut ty, buf.as_mut_ptr().cast(), &mut len) } {
             0 if ty == REG_DWORD && len == 4 => Val::Dword(u32::from_le_bytes(buf[..4].try_into().unwrap())),
+            0 if ty == REG_SZ => Val::Text(String::from_utf16_lossy(&buf[..len as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).trim_end_matches('\0').into()),
             0 if ty == REG_BINARY => Val::Bin(buf[..len as usize].to_vec()),
             ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Val::Missing,
             _ => Val::Other, // unreadable counts as "leave alone"
@@ -281,6 +315,7 @@ impl Sys for Windows {
         if key.starts_with("HKCU") {
             own_registry()?;
         }
+        user_is_here(key)?;
         let (root, sub) = split(key);
         let set = |ty, data: &[u8]| unsafe { RegSetKeyValueW(root, sub.as_ptr(), w(name).as_ptr(), ty, data.as_ptr().cast(), data.len() as u32) };
         let rc = match v {
@@ -290,6 +325,7 @@ impl Sys for Windows {
             },
             Val::Dword(d) => set(REG_DWORD, &d.to_le_bytes()),
             Val::Bin(b) => set(REG_BINARY, b),
+            Val::Text(t) => set(REG_SZ, &w(t).into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
             Val::Other => return Err("unexpected type".into()),
         };
         if rc != 0 {
@@ -297,13 +333,38 @@ impl Sys for Windows {
         }
         if self.read(key, name) != *v { Err("Windows did not keep the change".into()) } else { Ok(()) }
     }
+
+    fn has_key(&self, key: &str) -> bool {
+        let (root, sub) = split(key);
+        key_exists(root, &sub)
+    }
+
+    fn delete_key(&mut self, key: &str) -> Result<(), String> {
+        user_is_here(key)?;
+        let (root, sub) = split(key);
+        match unsafe { RegDeleteTreeW(root, sub.as_ptr()) } {
+            0 | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => {}
+            rc => return Err(error(rc)),
+        }
+        // a folder verb brought its parents with it: ...\Classes\Folder\shell and ...\Classes\Folder
+        if let Some((_, mut sub)) = key.split_once('\\').filter(|_| key.contains(r"\Software\Classes\")) {
+            while let Some((up, _)) = sub.rsplit_once('\\').filter(|(up, _)| !up.ends_with(r"\Classes") && prune(root, up)) {
+                sub = up;
+            }
+        }
+        Ok(())
+    }
+
+    fn swap_out(&mut self, name: &str) -> Result<(), String> {
+        crate::win_swap::swap_out(name)
+    }
 }
 
 // ---------- who we are ----------
 
 /// Startup apps belong to the signed-in user. Refuse when this program sees somebody else's settings: it was started with another
 /// administrator's password, or from inside a packaged app, which gets a private copy of the registry.
-fn own_registry() -> Result<(), String> {
+pub(crate) fn own_registry() -> Result<(), String> {
     unsafe {
         let mut n = 0;
         if GetCurrentPackageFullName(&mut n, null_mut()) != APPMODEL_ERROR_NO_PACKAGE {
@@ -334,16 +395,19 @@ pub fn is_admin() -> bool {
     }
 }
 
-/// Undo files: machine-wide changes under Program Files, where only administrators can write; the user's own in their profile.
-pub fn undo_file(machine: bool) -> Result<PathBuf, String> {
-    let id = if machine { FOLDERID_ProgramFiles } else { FOLDERID_LocalAppData };
+pub(crate) fn folder(id: &windows_sys::core::GUID) -> Result<PathBuf, String> {
     unsafe {
         let mut p = null_mut();
-        let rc = SHGetKnownFolderPath(&id, 0, null_mut(), &mut p);
+        let rc = SHGetKnownFolderPath(id, 0, null_mut(), &mut p);
         let s = text(p);
         CoTaskMemFree(p.cast());
-        if rc != 0 || s.is_empty() { Err("cannot find the folder for the undo file".into()) } else { Ok(PathBuf::from(s).join("SaveMem").join("undo.txt")) }
+        if rc != 0 || s.is_empty() { Err("cannot find a Windows folder that SaveMem needs".into()) } else { Ok(PathBuf::from(s)) }
     }
+}
+
+/// Undo files: machine-wide changes under Program Files, where only administrators can write; the user's own in their profile.
+pub fn undo_file(machine: bool) -> Result<PathBuf, String> {
+    Ok(folder(if machine { &FOLDERID_ProgramFiles } else { &FOLDERID_LocalAppData })?.join("SaveMem").join("undo.txt"))
 }
 
 pub fn utf8_console() {

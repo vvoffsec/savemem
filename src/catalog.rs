@@ -133,7 +133,8 @@ pub fn known_startup_key(key: &str) -> bool {
 pub fn title(id: &str) -> String {
     let service = SERVICES.iter().find(|s| s.name.eq_ignore_ascii_case(id)).map(|s| s.title);
     let setting = SETTINGS.iter().find(|s| s.id.eq_ignore_ascii_case(id)).map(|s| s.title);
-    service.or(setting).or(startup_name(id)).unwrap_or(id).to_string()
+    let swap = crate::swap::SWAPS.iter().find(|s| s.id.eq_ignore_ascii_case(id)).map(|s| s.title);
+    service.or(setting).or(swap).or(startup_name(id)).unwrap_or(id).to_string()
 }
 
 pub fn startup_name(id: &str) -> Option<&str> {

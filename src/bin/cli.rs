@@ -12,7 +12,7 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use savemem::{catalog, engine::Off, ops::{self, Scan}, report::{self, Item, When}, win};
+    use savemem::{catalog, engine::Off, ops::{self, Scan, SwapState}, report::{self, Item, When}, win};
     use std::{fs, io::{self, BufRead, Write}};
 
     const HELP: &str = "SaveMem: shows what uses memory, turns off what you pick, and can turn it back on.
@@ -21,6 +21,7 @@ mod app {
   savemem-cli report             only the report; changes nothing
   savemem-cli off <name>...      shows what would change; add --yes to do it
   savemem-cli undo [<name>...]   turns everything back on, or only the names given
+  savemem-cli swap [<name>]      swaps a part of Windows for WinRust's; add --yes to do it
   savemem-cli status             what SaveMem has turned off
   savemem-cli snapshot <file>    saves the memory use to a file
   savemem-cli compare <a> <b>    compares two snapshots
@@ -36,6 +37,7 @@ mod app {
             ["report"] => ops::scan().map(|s| print!("{}", text(&s))),
             ["off", ref names @ ..] => off(names),
             ["undo", ref names @ ..] => undo(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+            ["swap", ref names @ ..] => swap(names),
             ["status"] => status(),
             ["snapshot", file] => snapshot(file),
             ["compare", x, y] => read(x).and_then(|x| report::compare(&x, &read(y)?)).map(|s| print!("{s}")),
@@ -166,6 +168,35 @@ mod app {
             return Err(format!("{failed} of {n} not turned back on; you can try again"));
         }
         println!("{}", if n == 0 { "There is nothing to turn back on." } else { "Done. Some things come back after a restart." });
+        Ok(())
+    }
+
+    fn swap(names: &[&str]) -> Result<(), String> {
+        if !ops::swaps_included() {
+            return Err("this copy of SaveMem was built without WinRust's programs".into());
+        }
+        let all = ops::swaps()?;
+        let Some(n) = names.iter().find(|n| **n != "--yes") else {
+            for v in &all {
+                let state = match v.state {
+                    SwapState::Windows => "Windows' own",
+                    SwapState::Swapped => "swapped",
+                    SwapState::Waiting => "swapped; starts at your next sign-in. If you have signed in since, it did not start",
+                    SwapState::Stopped => "swapped, but it isn't running",
+                };
+                println!("  {:<14} {} ({state})\n{:17}Windows' own uses {} now, WinRust's {}", v.swap.id, v.swap.title, "", report::mb(v.windows), report::mb(v.winrust));
+            }
+            return Ok(());
+        };
+        let s = all.iter().find(|v| v.swap.id.eq_ignore_ascii_case(n)).ok_or(format!("SaveMem has no part named \"{n}\""))?.swap;
+        println!("{}\n  {}\n  {}", s.title, s.gains, s.loses);
+        if !names.contains(&"--yes") {
+            println!("\nNothing was changed. Add --yes to do this.");
+            return Ok(());
+        }
+        println!("\nThis can take a few minutes.");
+        ops::swap_in(s.id)?;
+        println!("  SWAPPED  {}{}\nTo swap it back: savemem-cli undo {}", s.title, if s.when == When::SignIn { ". Sign out and in again to see it" } else { "" }, s.id);
         Ok(())
     }
 
