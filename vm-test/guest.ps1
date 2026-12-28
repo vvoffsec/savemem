@@ -35,7 +35,7 @@ if ($Install) {
 
 $what = (Get-Content "$dir\what.txt").Trim()
 $plan = if ($what -eq 'search') { 'warm-up', 'before-1', 'before-2', 'search-off', 'swap-search', 'after-1' }
-    else { 'warm-up', 'before-1', 'before-2', 'swap-desktop', 'both', 'broken-desktop', 'after-1' }
+    else { 'warm-up', 'before-1', 'swap-desktop', 'before-2', 'both', 'broken-desktop', 'after-1' }
 # What SaveMem has to do before the restart that leads to a step.
 $does = @{ 'search-off' = , 'WSearch'; 'swap-search' = , 'swap-search'; 'swap-desktop' = , 'swap-desktop'; 'both' = 'swap-search', 'swap-desktop'; 'broken-desktop' = , 'swap-desktop' }
 

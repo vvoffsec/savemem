@@ -11,7 +11,7 @@ work = os.path.abspath("vm")
 os.makedirs(work, exist_ok=True)
 os.makedirs(out, exist_ok=True)
 end = threading.Event()
-state = {"last": time.time(), "installed": False, "failed": [], "done": False}
+state = {"last": time.time(), "installed": False, "failed": [], "notes": [], "done": False}
 
 
 class Qmp:
@@ -34,6 +34,8 @@ class Qmp:
             self.f.flush()
             while line := self.f.readline():
                 m = json.loads(line)
+                if m.get("event") in ("SHUTDOWN", "RESET", "GUEST_PANICKED", "SUSPEND", "SUSPEND_DISK", "STOP"):
+                    print("--- VM event:", m["event"], m.get("data"), time.strftime("%H:%M:%S", time.gmtime(m["timestamp"]["seconds"])), flush=True)
                 if "return" in m or "error" in m:
                     return m
 
@@ -55,7 +57,10 @@ class Handler(BaseHTTPRequestHandler):
             with open(f"{out}/{name}", "w") as f:
                 f.write(body)
         elif url.path == "/shot":
-            qmp.shot(name)
+            try:
+                qmp.shot(name)
+            except (OSError, ValueError) as e:
+                print("no picture:", e, flush=True)
         elif url.path == "/keys":  # "alt+spc n o t e": keys pressed one after the other, + = together
             for combo in body.split():
                 qmp("send-key", keys=[{"type": "qcode", "data": k} for k in combo.split("+")])
@@ -76,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
 def summary():
     what = open(f"{files}/what.txt").read().strip()
     plan = {"search": ["before-1", "before-2", "search-off", "swap-search", "after-1"],
-            "desktop": ["before-1", "before-2", "swap-desktop", "both", "broken-desktop", "after-1"]}[what]
+            "desktop": ["before-1", "swap-desktop", "before-2", "both", "broken-desktop", "after-1"]}[what]
     r = {}
     for s in plan:
         if os.path.exists(f"{out}/{s}.json"):
@@ -93,7 +98,7 @@ def summary():
             diff = "" if s.startswith(("before", "after")) else f"{(x['used'] - middle) / 2**20:+.0f} MB"
             lines.append(f"| {s} | {mb(x['used'])} | {diff} | {mb(x['commit'])} | {mb(x['windows'])}, {mb(x['windowsCommit'])} committed | {mb(x['winrust'])}, {mb(x['winrustCommit'])} committed |")
         lines += ["", "The parts of each step:"] + [f"- {s}: {x['parts']}" for s, x in r.items()]
-    problems = [f"{s}: {p}" for s, x in r.items() for p in x["problems"]] + state["failed"]
+    problems = [f"{s}: {p}" for s, x in r.items() for p in x["problems"]] + state["notes"] + state["failed"]
     problems += [f"{s} is missing" for s in plan if s not in r]
     lines += ["", "## Problems", ""] + ([f"- {p}" for p in problems] or ["None."])
     with open(f"{out}/summary.md", "w") as f:
@@ -106,11 +111,12 @@ ACCEL = os.environ.get("VM_ACCEL", "kvm")
 PAUSE = float(os.environ.get("VM_PAUSE", "120"))  # seconds between two looks at the VM
 
 
-def start(attempt):
-    """A new VM with an empty disk."""
+def start(attempt, new=True):
+    """A new VM with an empty disk, or the same VM again after it ended."""
     global qmp
-    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", f"{work}/disk.qcow2", "80G"], check=True)
-    shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", f"{work}/vars.fd")
+    if new:
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", f"{work}/disk.qcow2", "80G"], check=True)
+        shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", f"{work}/vars.fd")
     if os.path.exists(f"{work}/qmp"):
         os.remove(f"{work}/qmp")
     # The options that make Windows faster in a VM may also be what freezes it now and then, so a second try goes without them.
@@ -124,10 +130,11 @@ def start(attempt):
         "-drive", f"if=none,id=win,media=cdrom,readonly=on,file={iso}", "-device", "ide-cd,drive=win,bus=ide.1,bootindex=2",
         "-drive", f"if=none,id=test,media=cdrom,readonly=on,file={work}/test.iso", "-device", "ide-cd,drive=test,bus=ide.2",
         "-netdev", "user,id=net", "-device", "e1000e,netdev=net", "-device", "qemu-xhci", "-device", "usb-tablet",
+        "-action", "shutdown=pause",  # a Windows that switches itself off stays there to be looked at
         "-vga", "std", "-display", "none", "-rtc", "base=localtime", "-qmp", f"unix:{work}/qmp,server=on,wait=off"])
     qmp = Qmp(f"{work}/qmp")
     # "Press any key to boot from CD", only the first time. Later the disk comes first.
-    for _ in range(int(os.environ.get("VM_KEYS", "20"))):
+    for _ in range(int(os.environ.get("VM_KEYS", "20")) if new else 0):
         qmp("send-key", keys=[{"type": "qcode", "data": "ret"}])
         time.sleep(1)
     state["last"] = time.time()
@@ -139,19 +146,38 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 8099), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     attempt, resets, n, same, before = 1, 0, 0, 0, None
+    ends = 0  # times the VM ended or switched itself off after the install
     vm = start(attempt)
     while not end.wait(PAUSE):
         n += 1
         name = f"progress-{n:03}"
+        code = vm.poll()
+        try:
+            off = code is None and qmp("query-status")["return"]["status"] == "shutdown"
+        except (OSError, TypeError):  # it ends right now
+            code, off = vm.wait(60), False
+        if code is not None or off:
+            how = "Windows switched itself off" if off else f"QEMU ended with {code}"
+            print(f"--- {how} (at {name})", flush=True)
+            subprocess.run("free -m; sudo dmesg | tail -n 15", shell=True)
+            if off:
+                qmp.shot(f"{name}-off")
+            ends += 1
+            if not state["installed"] or ends == 4:
+                state["failed"].append(f"{how} {ends} times, so the test stopped")
+                break
+            state["notes"].append(f"{how} at {time.strftime('%H:%M', time.gmtime())} UTC, and was started again")
+            if off:
+                vm.kill()
+                vm.wait()
+            vm, same, before = start(attempt, new=False), 0, None
+            continue
         qmp.shot(name)
         with open(f"{out}/{name}.png", "rb") as f:
             picture = hashlib.sha256(f.read()).digest()
         same = same + 1 if picture == before else 0
         before = picture
         quiet = (time.time() - state["last"]) / PAUSE
-        if vm.poll() is not None:
-            state["failed"].append("the VM stopped by itself")
-            break
         # Windows Setup always has something moving, so a picture that stands still for ten minutes is a frozen VM.
         if not state["installed"] and (same >= 5 or quiet > 35):
             print(f"--- Frozen during the install at {name}: {qmp('query-status')}", flush=True)
