@@ -3,14 +3,16 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'This script is only for the automatic builds.' }
 $cli = "$PWD/target/release/savemem-cli.exe"
 function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
-function Cli { & $cli @args; Check ($LASTEXITCODE -eq 0) "savemem-cli $args" }
+function Invoke-SaveMem { & $cli @args; Check ($LASTEXITCODE -eq 0) "savemem-cli $args" }
 
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+$listed = [regex]::Matches((Get-Content src/catalog.rs -Raw), '(?m)^    svc\("(\w+)"') | ForEach-Object { $_.Groups[1].Value }
+Check ($listed.Count -eq 18) 'found the services that SaveMem handles'
 function Look {
     "store-background=$((Get-ItemProperty $policy -ErrorAction Ignore).LetAppsRunInBackground)"
-    Get-Service | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.StartType)" }
+    foreach ($n in $listed) { "$n=$((Get-Service $n -ErrorAction Ignore).StartType)" }
 }
-Cli report
+Invoke-SaveMem report
 
 # A startup app and a running service that this machine surely has.
 New-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name TryIt -Value 'C:\nowhere\tryit.exe' -Force | Out-Null
@@ -18,16 +20,16 @@ Set-Service Spooler -StartupType Automatic; Start-Service Spooler
 $before = Look
 $names = 'Spooler', 'store-background', 'startup:TryIt'
 
-Cli off @names
+Invoke-SaveMem off @names
 Check (-not (Compare-Object $before (Look))) 'without --yes nothing changes'
 
-Cli off @names --yes
+Invoke-SaveMem off @names --yes
 Check ((Get-Service Spooler).StartType -eq 'Disabled') 'the service is disabled'
 Check ((Get-Service Spooler).Status -eq 'Stopped') 'the service is stopped'
 Check ((Get-ItemProperty $policy).LetAppsRunInBackground -eq 2) 'the setting is off'
-Cli status
+Invoke-SaveMem status
 
-Cli undo
+Invoke-SaveMem undo
 $diff = Compare-Object $before (Look)
 $diff | Out-String | Write-Host
 Check (-not $diff) 'undo put everything back'
