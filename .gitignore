@@ -1,1 +1,43 @@
-target/
+# Build output
+/target/
+*.pdb
+
+# Programs and downloads. People get these from Releases, not from the source.
+*.exe
+*.msi
+*.zip
+SHA256SUMS.txt
+
+# What SaveMem writes on a PC: undo files and memory snapshots list the programs on it
+undo.txt
+*.snapshot
+*snapshot*.txt
+
+# Windows VM test
+/files/
+/out/
+/programs/
+/vm/
+*.iso
+*.qcow2
+
+# Secrets, in case one ever ends up here
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.snk
+
+# Editors, tools and Windows
+.idea/
+.vs/
+.vscode/
+.claude/
+*.log
+*.swp
+*.tmp
+Thumbs.db
+desktop.ini
+.DS_Store
