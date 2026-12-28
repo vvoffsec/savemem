@@ -1,0 +1,65 @@
+import { Look, Motion, Peek } from "look.slint";
+
+// The PC's memory as 512 squares: 64 columns, filled from the top down and from left to right.
+// A square is memory in use, a dot is free memory. Turning something off makes its squares shrink to dots.
+export component MemoryMap inherits Rectangle {
+    in property <int> used;
+    in property <int> picked;
+    in property <bool> checking;
+    in property <bool> working;
+    in property <bool> low; // a short window: squares become half as high
+    in property <string> spoken;
+
+    out property <int> rows: 8;
+    property <int> columns: 64;
+    property <length> step-x: self.width / columns;
+    property <length> step-y: low ? step-x / 2 : step-x;
+    property <int> first-picked: used - picked;
+    property <int> first-peek: first-picked - Peek.squares;
+    // The first time, the memory fills up from left to right.
+    property <bool> settled;
+    property <float> scan: -12;
+    property <float> breath: 0;
+
+    height: step-y * rows;
+    accessible-role: image;
+    accessible-label: spoken;
+
+    settle := Timer { interval: 900ms; running: root.used > 0 && !root.settled; triggered => { root.settled = true; } }
+
+    states [
+        working when root.working: {
+            breath: 1;
+            in { animate breath { duration: 700ms; iteration-count: -1; direction: alternate; easing: ease-in-out; } }
+        }
+    ]
+
+    // The check goes over the map from left to right until it is done.
+    if root.checking: Rectangle {
+        property <float> at: -12;
+        animate at { duration: 1300ms; iteration-count: -1; }
+        init => { self.at = 76; }
+        changed at => { root.scan = self.at; }
+    }
+
+    for i in root.columns * root.rows: Rectangle {
+        property <int> column: floor(i / root.rows);
+        property <bool> full: i < root.used;
+        property <bool> pick: full && i >= root.first-picked;
+        property <float> level: full ? 1 : 0;
+        // How close the check is to this square.
+        property <float> near: root.checking ? max(0, 1 - abs(column - root.scan) / 6) : 0;
+        property <float> size: 0.26 + 0.6 * level + 0.2 * near * (1 - level) - (pick ? 0.3 * root.breath : 0);
+        // New picks and memory in use show at once. Memory that comes back takes its time, square by square.
+        property <duration> wait: !root.settled ? column * 8ms : full ? 0ms : clamp(i - root.used, 0, 16) * 35ms;
+        animate level { duration: full ? Motion.move : Motion.count; delay: wait; easing: Motion.ease; }
+        width: root.step-x * size;
+        height: root.step-y * (root.low ? size - 0.12 * level : size);
+        x: (column + 0.5) * root.step-x - self.width / 2;
+        y: (mod(i, root.rows) + 0.5) * root.step-y - self.height / 2;
+        border-radius: 2px;
+        opacity: 1 - 0.45 * near * level;
+        background: !full ? Look.free : pick ? Look.gain : i >= root.first-peek ? Look.peek : Look.used;
+        animate background { duration: full ? Motion.state : Motion.count; delay: wait; }
+    }
+}

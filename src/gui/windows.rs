@@ -7,6 +7,7 @@ pub fn look() -> Result<View, String> {
     let s = ops::scan()?;
     let mut off: Vec<String> = ops::turned_off()?.into_iter().map(|(id, _)| id).collect();
     off.retain(|id| !s.items.iter().any(|i| i.id == *id)); // something else turned it on again
+    off.retain(|id| !id.starts_with("swap-")); // swaps have their own tab
     Ok(View { used: s.totals.total.saturating_sub(s.totals.available), total: s.totals.total, programs: report::by_name(&s.procs), items: s.items, off })
 }
 

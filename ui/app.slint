@@ -1,172 +1,234 @@
-import { Palette, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Look, Motion, Peek, Words, Focus, Icon, Busy, Kind, Push, Tick } from "look.slint";
+import { MemoryMap } from "map.slint";
 
 export struct Row {
     id: string,
     title: string,
     detail: string,
+    // Shown in the list and again before it happens. Empty for most items.
+    warning: string,
+    // Small words in front of the number, such as "up to".
+    about: string,
     mem: string,
+    // How many squares of the memory map it takes.
+    squares: int,
+    // Its size next to the largest one, from 0 to 1.
+    part: float,
     on: bool,
-    // The group's title on its first row, else empty.
-    header: string,
-    last: bool,
+    // It is no longer in this list, and closes.
+    leaving: bool,
 }
 
-global Look {
-    // A question is open: the Tab key stays inside it.
-    in-out property <bool> modal;
-    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> ground: dark ? #121A17 : #EDF1EF;
-    out property <color> card: dark ? #1C2622 : #FFFFFF;
-    out property <color> ink: dark ? #ECF3F0 : #15201C;
-    out property <color> soft: dark ? #A9BAB3 : #4A5B54;
-    out property <color> line: dark ? #33423C : #C9D3CE;
-    out property <color> edge: dark ? #80938B : #6F8079;
-    out property <color> go: dark ? #4FD3A2 : #0A6E4F;
-    out property <color> go-ink: dark ? #08251B : #FFFFFF;
-    out property <color> tint: dark ? #1D3C31 : #DDF1E8;
-    out property <color> used: dark ? #8FA39B : #2C3B36;
-    out property <color> free: dark ? #2B3833 : #D5DEDA;
-    out property <color> gain: dark ? #3EE0A2 : #2BC48C;
-    out property <color> warn: dark ? #3B2C10 : #FFF0D6;
-    out property <color> warn-ink: dark ? #FFDD9E : #5C3A00;
+export struct Section { title: string, rows: [Row] }
+
+export enum SwapState { original, swapped, waiting, problem }
+
+// A part of Windows that can be swapped for a lighter one. The tab for these only shows when there are any.
+export struct Swap {
+    id: string,
+    title: string,
+    gains: string,
+    loses: string,
+    warning: string,
+    mem: string,
+    state: SwapState,
+    // Says more about the state, such as what went wrong.
+    message: string,
+    // What changes on the PC, for the question before the swap.
+    changes: string,
 }
 
-component Words inherits Text {
-    color: Look.ink;
-    font-size: 15px;
-}
-
-component Focus inherits Rectangle {
-    in property <bool> shown;
-    border-width: shown ? 3px : 0px;
-    border-color: Look.go;
-    border-radius: 8px;
-}
-
-export enum Kind { plain, main, tab }
-
-component Push inherits Rectangle {
+component Warning inherits HorizontalLayout {
     in property <string> text;
-    in property <string> spoken: text;
-    in property <Kind> kind;
-    in property <bool> selected;
-    in property <bool> enabled: true;
-    in property <bool> in-dialog;
+    spacing: 6px;
+    VerticalLayout { padding-top: 1px; alignment: start; Icon { commands: "M 8 2.2 L 14.4 13.4 L 1.6 13.4 Z M 8 6.4 L 8 9.6 M 8 11.3 L 8 11.5"; ink: Look.warn-ink; } }
+    Words { text: root.text; font-size: 13px; color: Look.warn-ink; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+component SwapRow inherits Rectangle {
+    in property <Swap> entry;
+    in property <bool> enabled;
     callback clicked;
     callback focused(length, length);
-    property <bool> filled: kind == Kind.main || (kind == Kind.tab && selected);
-    public function take-focus() { keys.focus(); }
-
-    accessible-role: button;
-    accessible-label: spoken;
-    accessible-enabled: enabled;
-    accessible-checkable: kind == Kind.tab;
-    accessible-checked: selected;
-    accessible-action-default => { if (enabled) { clicked(); } }
-
-    height: 44px;
-    horizontal-stretch: 0;
-    min-width: label.preferred-width + 40px;
-    border-radius: 6px;
-    border-width: filled ? 0px : 1px;
-    border-color: Look.edge;
-    background: !enabled ? Look.free : kind == Kind.main ? Look.go : filled ? Look.ink : touch.has-hover ? Look.tint : transparent;
-    label := Words {
-        text: root.text;
-        width: 100%;
-        height: 100%;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        font-weight: root.kind == Kind.plain ? 400 : 600;
-        color: !root.enabled ? Look.soft : root.kind == Kind.main ? Look.go-ink : root.filled ? Look.ground : Look.ink;
-    }
-    keys := FocusScope {
-        enabled: root.enabled && Look.modal == root.in-dialog;
-        focus-changed-event => { if (self.has-focus) { root.focused(root.absolute-position.y, root.height); } }
-        key-pressed(e) => {
-            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
-            reject
+    property <bool> original: entry.state == SwapState.original;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Words { text: root.entry.title; font-size: 15px; font-weight: 600; }
+                Words {
+                    text: root.original ? "Windows original" : root.entry.state == SwapState.swapped ? "Swapped" : root.entry.state == SwapState.waiting ? "Waiting for your next sign-in" : "Problem";
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    color: root.entry.state == SwapState.swapped ? Look.go : root.entry.state == SwapState.problem ? Look.warn-ink : Look.soft;
+                }
+            }
+            Words { text: root.entry.gains; font-size: 13px; wrap: word-wrap; }
+            Words { text: root.entry.loses; font-size: 13px; color: Look.soft; wrap: word-wrap; }
+            if root.entry.warning != "" && root.original: Warning { text: root.entry.warning; }
+            if root.entry.message != "": Words { text: root.entry.message; font-size: 13px; color: root.entry.state == SwapState.problem ? Look.warn-ink : Look.soft; wrap: word-wrap; }
         }
-        touch := TouchArea {
-            enabled: root.enabled;
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
+        VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Words { text: root.entry.mem; font-size: 15px; horizontal-alignment: right; }
+            Push {
+                text: root.original ? "Swap in" : "Swap back";
+                spoken: self.text + ", " + root.entry.title;
+                enabled: root.enabled;
+                clicked => { root.clicked(); }
+                focused(y, h) => { root.focused(y, h); }
+            }
         }
-    }
-    Focus { x: -4px; y: -4px; width: parent.width + 8px; height: parent.height + 8px; shown: keys.has-focus; }
-}
-
-component Tick inherits Rectangle {
-    in property <bool> on;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    border-width: on ? 0px : 1.5px;
-    border-color: Look.edge;
-    background: on ? Look.go : Look.card;
-    if root.on: Path {
-        width: 12px;
-        height: 9px;
-        viewbox-width: 12;
-        viewbox-height: 9;
-        stroke: Look.go-ink;
-        stroke-width: 2.2px;
-        commands: "M 1 4.5 L 4.5 8 L 11 1";
     }
 }
 
 component ItemRow inherits Rectangle {
     in property <Row> entry;
+    in property <bool> enabled: true;
     callback toggle;
     callback focused(length, length);
-    background: entry.on ? Look.tint : touch.has-hover ? Look.ground : transparent;
+    property <bool> over: touch.has-hover || keys.has-focus;
+    changed over => { if (over) { Peek.show(entry.id, entry.on ? 0 : entry.squares); } else { Peek.hide(entry.id); } }
 
     accessible-role: checkbox;
-    accessible-label: entry.title + ", " + entry.mem;
-    accessible-description: entry.detail;
+    accessible-label: entry.title + ", " + entry.about + " " + entry.mem;
+    accessible-description: entry.warning != "" ? entry.detail + " " + entry.warning : entry.detail;
     accessible-checkable: true;
     accessible-checked: entry.on;
-    accessible-action-default => { toggle(); }
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { toggle(); } }
 
+    Rectangle {
+        border-radius: 8px;
+        background: root.entry.on ? (touch.has-hover ? Look.tint-over : Look.tint) : touch.has-hover ? Look.raised : Look.raised.with-alpha(0);
+        animate background { duration: Motion.touch; }
+    }
     keys := FocusScope {
-        enabled: !Look.modal;
+        enabled: root.enabled && !Look.modal;
         focus-changed-event => { if (self.has-focus) { root.focused(root.absolute-position.y, root.height); } }
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) { root.toggle(); return accept; }
             reject
         }
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
-            clicked => { root.toggle(); }
+            clicked => { root.toggle(); Peek.show(root.entry.id, root.entry.on ? 0 : root.entry.squares); }
         }
     }
     HorizontalLayout {
-        padding: 12px;
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 16px;
-        VerticalLayout { alignment: center; Tick { on: root.entry.on; } }
+        padding: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Tick { on: root.entry.on; over: touch.has-hover; } }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Words { text: root.entry.title; font-weight: 600; overflow: elide; }
-            Words { text: root.entry.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+            spacing: 2px;
+            Words { text: root.entry.title; font-size: 15px; overflow: elide; }
+            Words { text: root.entry.detail; font-size: 13px; color: Look.soft; wrap: word-wrap; }
+            if root.entry.warning != "": Warning { text: root.entry.warning; }
         }
-        Words { text: root.entry.mem; vertical-alignment: center; horizontal-alignment: right; }
+        HorizontalLayout {
+            spacing: 5px;
+            Words { text: root.entry.about; font-size: 13px; color: Look.soft; vertical-alignment: center; }
+            if root.entry.mem != "": Words { text: root.entry.mem; font-size: 15px; vertical-alignment: center; horizontal-alignment: right; }
+        }
     }
-    if !root.entry.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
     Focus { shown: keys.has-focus; }
 }
 
+component Card inherits Rectangle {
+    background: Look.card;
+    border-width: 1px;
+    border-color: Look.line;
+    border-radius: 12px;
+}
+
+// One tab's content. It arrives from the side of the tab that was chosen.
 component Page inherits ScrollView {
+    in property <length> from;
+    in property <length> covered; // by the bar at the bottom
+    in property <bool> ready: true;
+    property <bool> created;
+    property <bool> here: created && ready;
+    init => { self.created = true; }
+    out property <length> shift: here ? 0px : from;
+    opacity: here ? 1 : 0;
+    animate shift { duration: Motion.move; easing: Motion.ease; }
+    animate opacity { duration: Motion.state; }
+    vertical-stretch: 1;
+
     // Moves the page so that a row reached with the Tab key can be seen.
     public function show(y: length, h: length) {
         if (y < self.absolute-position.y) {
             self.content-y += self.absolute-position.y - y + 12px;
-        } else if (y + h > self.absolute-position.y + self.height) {
-            self.content-y -= y + h - self.absolute-position.y - self.height + 12px;
+        } else if (y + h > self.absolute-position.y + self.height - covered) {
+            self.content-y -= y + h - self.absolute-position.y - self.height + covered + 12px;
         }
     }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <bool> selected;
+    callback clicked;
+
+    accessible-role: tab;
+    accessible-label: count != "" ? text + ", " + count : text;
+    accessible-item-selectable: true;
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+
+    height: 40px;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        spacing: 6px;
+        Words {
+            text: root.text;
+            font-size: 15px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: root.selected || touch.has-hover ? Look.ink : Look.soft;
+            animate color { duration: Motion.touch; }
+        }
+        if root.count != "": Words { text: root.count; font-size: 13px; vertical-alignment: center; color: Look.soft; }
+    }
+    keys := FocusScope {
+        enabled: !Look.modal;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+    Focus { x: -8px; y: 3px; width: parent.width + 16px; height: parent.height - 8px; shown: keys.has-focus; }
+}
+
+component Key-to-map inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> ink;
+    in property <bool> dot;
+    spacing: 7px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            Rectangle { width: root.dot ? 4px : 11px; height: self.width; border-radius: 2px; background: root.ink; }
+        }
+    }
+    Words { text: root.text; font-size: 13px; color: Look.soft; vertical-alignment: center; }
 }
 
 export component App inherits Window {
@@ -174,273 +236,497 @@ export component App inherits Window {
     icon: @image-url("../assets/icon.png");
     background: Look.ground;
     default-font-family: "Segoe UI";
-    default-font-size: 15px;
-    preferred-width: 980px;
-    preferred-height: 760px;
+    default-font-size: 14px;
+    preferred-width: 976px;
+    preferred-height: 780px;
     min-width: 720px;
     min-height: 480px;
 
     in property <string> version;
-    in property <string> used-text: "Checking your PC";
-    in property <string> gain-text;
-    in property <float> used-part;
-    in property <float> gain-part;
-    in property <[Row]> rows;
+    // Numbers for the top of the window. `used` is in GB; 0 = not known yet.
+    in property <float> used;
+    in property <string> total-text;
+    in property <int> used-squares;
+    in property <int> picked-squares;
+    in property <string> square-text;
+
+    in property <[Section]> sections;
+    in property <int> item-count;
     in property <[Row]> off-rows;
+    in property <int> off-count;
+    in property <[Swap]> swaps;
     in property <[Row]> programs;
     in property <[Row]> picked;
-    in property <int> picked-count: picked.length;
+    in property <int> picked-count;
+
     in property <string> go-text;
-    in property <string> foot-text;
+    in property <string> picks-title;
+    in property <string> picks-text;
     in property <string> problem;
     in property <bool> restart;
-    in property <string> busy;
+    // SaveMem reads the PC, or changes it.
+    in property <bool> checking;
+    in property <string> working;
+    // What just happened. It goes away by itself.
+    in-out property <bool> done;
+    in property <string> done-title;
+    in property <string> done-text;
     in-out property <int> tab;
     in-out property <bool> asking;
     in-out property <bool> about;
+    in-out property <bool> asking-swap;
+    in-out property <Swap> swap-picked;
 
     callback toggle(string);
     callback turn-off;
     callback turn-on(string);
     callback turn-on-all;
+    // true = swap it in, false = swap it back
+    callback swap(string, bool);
     callback refresh;
     callback close-problem;
     callback dark-mode(bool);
     dark-mode(d) => { Look.dark = d; }
 
+    property <bool> locked: checking || working != "";
+    property <bool> low: root.height < 640px;
+    property <length> side: max(40px, (root.width - 1080px) / 2);
+    property <float> shown-used: used;
+    animate shown-used { duration: Motion.count; easing: Motion.ease; }
+    property <length> t3-x;
+    property <length> t3-width;
+    property <length> came-from: 0px;
+    public function choose(t: int) {
+        if (t != root.tab) {
+            root.came-from = t > root.tab ? 20px : -20px;
+            root.tab = t;
+        }
+    }
+
+    // What the bar at the bottom shows: 0 nothing, 1 the picks, 2 work going on, 3 what just happened.
+    property <int> bar: working != "" ? 2 : done ? 3 : tab == 0 && picked-count > 0 ? 1 : 0;
+    // It keeps its last words while it leaves.
+    property <int> last-bar;
+    changed bar => { if (bar != 0) { last-bar = bar; } }
+    Timer { interval: 6s; running: root.done && root.working == ""; triggered => { root.done = false; } }
+
     VerticalLayout {
+        // Its own place and size, because the spacing below depends on the size of the window.
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
         VerticalLayout {
             vertical-stretch: 0;
-            padding: 28px;
-            padding-top: 22px;
-            padding-bottom: 18px;
-            spacing: 14px;
+            padding-left: root.side;
+            padding-right: root.side;
+            padding-top: root.low ? 16px : 24px;
             HorizontalLayout {
-                height: 36px;
-                spacing: 24px;
-                Words {
-                    text: root.used-text;
-                    font-size: 26px;
-                    font-weight: 600;
-                    accessible-role: text;
-                    accessible-label: self.text;
-                }
-                Words { text: root.gain-text; color: Look.soft; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: bottom; overflow: elide; }
-            }
-            bar := Rectangle {
-                height: 28px;
-                border-radius: 6px;
-                clip: true;
-                background: Look.free;
-                accessible-role: image;
-                accessible-label: root.used-text + ". " + root.gain-text;
-                Rectangle { x: 0; width: bar.width * (root.used-part - root.gain-part); background: Look.used; }
-                Rectangle { x: bar.width * (root.used-part - root.gain-part); width: bar.width * root.gain-part; background: Look.gain; }
-            }
-            HorizontalLayout {
+                height: 48px;
                 spacing: 8px;
-                Push { text: "Can turn off"; kind: Kind.tab; selected: root.tab == 0; clicked => { root.tab = 0; } }
-                Push { text: root.off-rows.length > 0 ? "Turned off (" + root.off-rows.length + ")" : "Turned off"; kind: Kind.tab; selected: root.tab == 1; clicked => { root.tab = 1; } }
-                Push { text: "Biggest programs"; kind: Kind.tab; selected: root.tab == 2; clicked => { root.tab = 2; } }
-                Rectangle { horizontal-stretch: 1; }
-                Push { text: "Check again"; enabled: root.busy == ""; clicked => { root.refresh(); } }
-                Push { text: "About"; clicked => { root.about = true; } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: root.used > 0 ? root.used.to-fixed(1) + " GB of " + root.total-text + " in use" : "Checking your PC";
+                    figure := Words {
+                        x: 0;
+                        visible: root.used > 0;
+                        text: root.shown-used.to-fixed(1) + " GB";
+                        font-size: 38px;
+                        font-weight: 600;
+                        accessible-role: none;
+                    }
+                    Words {
+                        x: figure.width + 12px;
+                        y: figure.y + figure.height - self.height - 5px;
+                        visible: root.used > 0;
+                        text: "of " + root.total-text + " in use";
+                        font-size: 16px;
+                        color: Look.soft;
+                        accessible-role: none;
+                    }
+                    if root.used <= 0: Words { x: 0; text: "Checking your PC"; font-size: 24px; font-weight: 600; accessible-role: none; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    // The words end where the page ends; only the hover colour goes past it.
+                    Rectangle {
+                        width: actions.preferred-width - 16px;
+                        height: 36px;
+                        actions := HorizontalLayout {
+                            x: 0;
+                            width: self.preferred-width;
+                            spacing: 4px;
+                            Push {
+                                kind: Kind.quiet;
+                                icon: "M 13.4 8 A 5.4 5.4 0 1 1 11.6 4 M 12.4 1.4 L 12.4 4.8 L 9 4.8";
+                                text: "Check again";
+                                working: root.checking;
+                                enabled: !root.locked;
+                                clicked => { root.refresh(); }
+                            }
+                            Push {
+                                kind: Kind.quiet;
+                                icon: "M 14 8 A 6 6 0 1 1 2 8 A 6 6 0 1 1 14 8 M 8 7.4 L 8 11 M 8 4.9 L 8 5.1";
+                                text: "About";
+                                clicked => { root.about = true; }
+                            }
+                        }
+                    }
+                }
             }
-            if root.problem != "": Rectangle {
-                background: Look.warn;
-                border-radius: 8px;
-                accessible-role: text;
-                accessible-label: root.problem;
+            Rectangle { height: root.low ? 10px : 18px; }
+            MemoryMap {
+                low: root.low;
+                used: root.used-squares;
+                picked: root.picked-squares;
+                checking: root.checking;
+                working: root.working != "" && root.picked-count > 0;
+                spoken: root.picked-count > 0 ? "Memory map. " + root.picks-title + ". " + root.picks-text : "Memory map";
+            }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                height: 20px;
                 HorizontalLayout {
-                    padding: 8px;
-                    padding-left: 16px;
-                    spacing: 16px;
-                    Words { text: root.problem; color: Look.warn-ink; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                    Push { text: "Close"; clicked => { root.close-problem(); } }
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 20px;
+                    Key-to-map { text: "In use"; ink: Look.used; }
+                    Key-to-map { text: "Your picks"; ink: Look.gain; }
+                    Key-to-map { text: "Free"; ink: Look.free; dot: true; }
+                }
+                Words { text: root.square-text; font-size: 13px; color: Look.soft; vertical-alignment: center; }
+            }
+            Rectangle { height: root.low ? 8px : 20px; }
+            Rectangle {
+                height: 40px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 28px;
+                    t0 := Tab { text: "Can turn off"; count: root.item-count > 0 ? root.item-count : ""; selected: root.tab == 0; clicked => { root.choose(0); } }
+                    t1 := Tab { text: "Turned off"; count: root.off-count > 0 ? root.off-count : ""; selected: root.tab == 1; clicked => { root.choose(1); } }
+                    t2 := Tab { text: "Biggest programs"; selected: root.tab == 2; clicked => { root.choose(2); } }
+                    if root.swaps.length > 0: Tab {
+                        text: "Lighter versions";
+                        selected: root.tab == 3;
+                        init => { root.t3-x = self.x; root.t3-width = self.width; }
+                        changed x => { root.t3-x = self.x; }
+                        changed width => { root.t3-width = self.width; }
+                        clicked => { root.choose(3); }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
+                Rectangle {
+                    x: root.tab == 0 ? t0.x : root.tab == 1 ? t1.x : root.tab == 2 ? t2.x : root.t3-x;
+                    width: root.tab == 0 ? t0.width : root.tab == 1 ? t1.width : root.tab == 2 ? t2.width : root.t3-width;
+                    y: parent.height - 2px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Look.ink;
+                    animate x, width { duration: Motion.move; easing: Motion.ease; }
+                }
+            }
+            Rectangle {
+                property <bool> open: root.problem != "";
+                property <string> words;
+                changed open => { if (open) { words = root.problem; } }
+                height: open ? notice.preferred-height + 12px : 0px;
+                opacity: open ? 1 : 0;
+                clip: true;
+                visible: self.height > 0;
+                animate height { duration: Motion.move; easing: Motion.ease; }
+                animate opacity { duration: Motion.state; }
+                notice := Rectangle {
+                    y: 12px;
+                    width: 100%;
+                    height: self.preferred-height;
+                    background: Look.warn;
+                    border-radius: 10px;
+                    accessible-role: text;
+                    accessible-label: parent.words;
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-left: 16px;
+                        spacing: 16px;
+                        Words { text: notice.accessible-label; color: Look.warn-ink; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Push { text: "Close"; enabled: root.problem != ""; clicked => { root.close-problem(); } } }
+                    }
                 }
             }
         }
 
         if root.tab == 0: page := Page {
-            vertical-stretch: 1;
+            ready: root.used > 0;
+            from: root.came-from;
+            covered: root.bar != 0 ? 84px : 0px;
             VerticalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
-                padding-bottom: 20px;
+                padding-left: root.side + page.shift;
+                padding-right: root.side - page.shift;
+                padding-top: 20px;
+                padding-bottom: 100px;
+                spacing: 24px;
                 alignment: start;
-                if root.rows.length == 0 && root.busy == "": Words { text: "Everything on SaveMem's list is already off."; color: Look.soft; }
-                for row in root.rows: VerticalLayout {
-                    if row.header != "": VerticalLayout {
-                        padding-top: 4px;
-                        padding-bottom: 8px;
-                        Words { text: row.header; font-size: 16px; font-weight: 600; }
+                if root.item-count == 0 && root.used > 0: Words { text: "Everything on SaveMem's list is already off."; font-size: 15px; color: Look.soft; }
+                for section in root.sections: VerticalLayout {
+                    spacing: 8px;
+                    Words { text: section.title; font-size: 14px; font-weight: 600; color: Look.soft; }
+                    Card {
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 2px;
+                            for row in section.rows: ItemRow {
+                                entry: row;
+                                enabled: !root.locked;
+                                toggle => { root.toggle(row.id); }
+                                focused(y, h) => { page.show(y, h); }
+                            }
+                        }
                     }
-                    Rectangle {
-                        background: Look.card;
-                        border-width: 1px;
-                        border-color: Look.line;
-                        border-top-left-radius: row.header != "" ? 8px : 0px;
-                        border-top-right-radius: row.header != "" ? 8px : 0px;
-                        border-bottom-left-radius: row.last ? 8px : 0px;
-                        border-bottom-right-radius: row.last ? 8px : 0px;
-                        clip: true;
-                        ItemRow { entry: row; toggle => { root.toggle(row.id); } focused(y, h) => { page.show(y, h); } }
-                    }
-                    if row.last: Rectangle { height: 20px; }
                 }
             }
         }
 
         if root.tab == 1: off-page := Page {
-            vertical-stretch: 1;
+            from: root.came-from;
+            covered: root.bar != 0 ? 84px : 0px;
             VerticalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
-                padding-bottom: 20px;
-                spacing: 14px;
+                padding-left: root.side + off-page.shift;
+                padding-right: root.side - off-page.shift;
+                padding-top: 20px;
+                padding-bottom: 100px;
+                spacing: 12px;
                 alignment: start;
-                if root.off-rows.length == 0: Words {
+                if root.off-count == 0: Words {
                     text: "SaveMem hasn't turned anything off. What you turn off shows up here, so you can turn it back on.";
+                    font-size: 15px;
                     color: Look.soft;
                     wrap: word-wrap;
                 }
                 if root.restart: Rectangle {
                     background: Look.warn;
-                    border-radius: 8px;
+                    border-radius: 10px;
                     accessible-role: text;
                     accessible-label: restart-words.text;
                     VerticalLayout { padding: 12px; padding-left: 16px; restart-words := Words { text: "Restart your PC to get the full effect."; color: Look.warn-ink; } }
                 }
-                if root.off-rows.length > 0: Rectangle {
-                    background: Look.card;
-                    border-width: 1px;
-                    border-color: Look.line;
-                    border-radius: 8px;
+                if root.off-rows.length > 0: Card {
                     VerticalLayout {
+                        padding: 4px;
                         for row in root.off-rows: Rectangle {
-                            HorizontalLayout {
-                                padding: 12px;
-                                padding-left: 16px;
-                                padding-right: 16px;
+                            // A row that was turned back on closes, and the ones below move up.
+                            height: row.leaving ? 0px : line.preferred-height;
+                            opacity: row.leaving ? 0 : 1;
+                            clip: true;
+                            animate height { duration: Motion.move; easing: Motion.ease; }
+                            animate opacity { duration: Motion.state; }
+                            line := HorizontalLayout {
+                                height: self.preferred-height;
+                                padding: 10px;
+                                padding-left: 12px;
+                                padding-right: 10px;
                                 spacing: 16px;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
-                                    Words { text: row.title; font-weight: 600; overflow: elide; }
-                                    Words { text: row.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                                    spacing: 2px;
+                                    Words { text: row.title; font-size: 15px; overflow: elide; }
+                                    Words { text: row.detail; font-size: 13px; color: Look.soft; wrap: word-wrap; }
                                 }
-                                Push { text: "Turn back on"; spoken: "Turn " + row.title + " back on"; enabled: root.busy == ""; clicked => { root.turn-on(row.id); } focused(y, h) => { off-page.show(y, h); } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Push { text: "Turn back on"; spoken: "Turn " + row.title + " back on"; enabled: !root.locked && !row.leaving; clicked => { root.turn-on(row.id); } focused(y, h) => { off-page.show(y, h); } }
+                                }
                             }
-                            if !row.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
                         }
                     }
                 }
-                if root.off-rows.length > 1: HorizontalLayout {
+                if root.off-count > 1: HorizontalLayout {
                     alignment: start;
-                    Push { text: "Turn everything back on"; enabled: root.busy == ""; clicked => { root.turn-on-all(); } focused(y, h) => { off-page.show(y, h); } }
+                    Push { text: "Turn everything back on"; enabled: !root.locked; clicked => { root.turn-on-all(); } focused(y, h) => { off-page.show(y, h); } }
                 }
             }
         }
 
-        if root.tab == 2: Page {
-            vertical-stretch: 1;
+        if root.tab == 2: programs-page := Page {
+            from: root.came-from;
             VerticalLayout {
-                padding-left: 28px;
-                padding-right: 28px;
-                padding-bottom: 20px;
+                padding-left: root.side + programs-page.shift;
+                padding-right: root.side - programs-page.shift;
+                padding-top: 20px;
+                padding-bottom: 32px;
                 spacing: 12px;
                 alignment: start;
-                Words { text: "What uses the most memory right now. Close a program yourself to get its memory back."; color: Look.soft; wrap: word-wrap; }
-                Rectangle {
-                    background: Look.card;
-                    border-width: 1px;
-                    border-color: Look.line;
-                    border-radius: 8px;
+                Words { text: "What uses the most memory right now. Close a program yourself to get its memory back."; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                Card {
                     VerticalLayout {
-                        for row in root.programs: Rectangle {
+                        padding: 4px;
+                        for row[n] in root.programs: program := Rectangle {
+                            property <bool> here;
+                            init => { here = true; }
+                            height: 40px;
+                            border-radius: 8px;
+                            background: over.has-hover ? Look.raised : Look.raised.with-alpha(0);
+                            animate background { duration: Motion.touch; }
                             accessible-role: text;
                             accessible-label: row.title + ", " + row.mem + ", " + row.detail;
-                            HorizontalLayout {
-                                padding: 10px;
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                spacing: 12px;
-                                Words { text: row.title; font-weight: 600; overflow: elide; }
-                                Words { text: row.detail; color: Look.soft; horizontal-stretch: 1; }
-                                Words { text: row.mem; }
+                            over := TouchArea { changed has-hover => { if (self.has-hover) { Peek.show(row.title, row.squares); } else { Peek.hide(row.title); } } }
+                            Words { x: 12px; width: parent.width * 0.3 - 20px; text: row.title; font-size: 15px; overflow: elide; }
+                            track := Rectangle {
+                                x: parent.width * 0.3;
+                                width: parent.width * 0.7 - 220px;
+                                height: 6px;
+                                Rectangle {
+                                    x: 0;
+                                    width: program.here ? max(3px, parent.width * row.part) : 0px;
+                                    border-radius: 2px;
+                                    background: over.has-hover ? Look.peek : Look.used;
+                                    animate width { duration: Motion.count; delay: min(n, 12) * 20ms; easing: Motion.ease; }
+                                    animate background { duration: Motion.touch; }
+                                }
                             }
-                            if !row.last: Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
+                            Words { x: parent.width - 204px; width: 100px; text: row.detail; font-size: 13px; color: Look.soft; horizontal-alignment: right; }
+                            Words { x: parent.width - 92px; width: 80px; text: row.mem; font-size: 15px; horizontal-alignment: right; }
                         }
                     }
                 }
             }
         }
 
-        if root.tab == 0: Rectangle {
-            background: Look.card;
-            Rectangle { y: 0; height: 1px; background: Look.line; }
-            HorizontalLayout {
-                padding: 14px;
-                padding-left: 28px;
-                padding-right: 28px;
-                spacing: 16px;
-                Words { text: root.foot-text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                Push { text: root.go-text; kind: Kind.main; enabled: root.picked-count > 0 && root.busy == ""; clicked => { root.asking = true; } }
+        if root.tab == 3: swap-page := Page {
+            from: root.came-from;
+            covered: root.bar != 0 ? 84px : 0px;
+            VerticalLayout {
+                padding-left: root.side + swap-page.shift;
+                padding-right: root.side - swap-page.shift;
+                padding-top: 20px;
+                padding-bottom: 100px;
+                spacing: 12px;
+                alignment: start;
+                Words { text: "Swap a part of Windows for a version that uses less memory. You can swap back at any time."; color: Look.soft; wrap: word-wrap; }
+                for entry in root.swaps: Card {
+                    SwapRow {
+                        entry: entry;
+                        enabled: !root.locked;
+                        clicked => { root.swap-picked = entry; root.asking-swap = true; }
+                        focused(y, h) => { swap-page.show(y, h); }
+                    }
+                }
             }
         }
     }
 
-    property <bool> modal: root.asking || root.about || root.busy != "";
+    // The bar rises when there is something to do or to tell.
+    // Nothing of the list shows below it.
+    Rectangle { y: bar-panel.y + bar-panel.height / 2; height: root.height - self.y; visible: bar-panel.visible; background: Look.ground; }
+    bar-panel := Rectangle {
+        property <float> up: root.bar != 0 ? 1 : 0;
+        animate up { duration: Motion.move; easing: Motion.ease; }
+        x: root.side;
+        width: root.width - 2 * root.side;
+        height: 68px;
+        y: root.height - (self.height + 16px) * up;
+        visible: up > 0;
+        background: Look.card;
+        border-width: 1px;
+        border-color: Look.line;
+        border-radius: 14px;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Look.dark ? #00000066 : #18181A1F;
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 16px;
+            spacing: 14px;
+            if root.last-bar == 2: VerticalLayout { alignment: center; Busy { ink: Look.go; } }
+            if root.last-bar == 3: VerticalLayout { alignment: center; Icon { commands: "M 2.5 8.5 L 6.3 12.2 L 13.5 4"; ink: Look.go; } }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: title.text + ". " + more.text;
+                title := Words { text: root.last-bar == 2 ? root.working : root.last-bar == 3 ? root.done-title : root.picks-title; font-size: 15px; font-weight: 600; overflow: elide; }
+                more := Words { text: root.last-bar == 2 ? "If Windows asks for permission, choose Yes." : root.last-bar == 3 ? root.done-text : root.picks-text; font-size: 13px; color: Look.soft; overflow: elide; }
+            }
+            if root.last-bar == 1: VerticalLayout {
+                alignment: center;
+                Push { text: root.go-text; kind: Kind.main; enabled: root.bar == 1 && !root.locked; clicked => { root.asking = true; } }
+            }
+        }
+    }
+
+    property <int> question: asking ? 1 : about ? 2 : asking-swap ? 3 : 0;
+    property <bool> modal: question != 0;
     changed modal => { Look.modal = root.modal; }
-    if root.modal: Rectangle {
-        init => { Look.modal = true; }
-        background: #0A120F8C;
+    // It keeps its words while it fades.
+    property <int> shown: 2;
+    changed question => { if (question != 0) { shown = question; } }
+    property <bool> swap-in: swap-picked.state == SwapState.original;
+    property <string> heading: shown == 1 ? go-text + "?" : shown == 2 ? "SaveMem " + version : (swap-in ? "Swap in: " : "Swap back: ") + swap-picked.title;
+    function close-question() { asking = false; about = false; asking-swap = false; }
+    property <float> veil: modal ? 1 : 0;
+    animate veil { duration: root.modal ? Motion.move : Motion.state; easing: Motion.ease; }
+    if root.modal || root.veil > 0: Rectangle {
+        init => { Look.modal = root.modal; }
+        background: #0C0C0D.with-alpha(0.5 * root.veil);
         TouchArea { }
         dialog := Rectangle {
-            width: min(560px, root.width - 56px);
+            width: min(520px, root.width - 56px);
             height: min(self.preferred-height, root.height - 56px);
+            y: (parent.height - self.height) / 2 + (1 - root.veil) * 16px;
+            opacity: min(1, root.veil * 1.6);
             background: Look.card;
-            border-radius: 12px;
-            clip: true;
+            border-width: 1px;
+            border-color: Look.line;
+            border-radius: 16px;
             accessible-role: groupbox;
-            accessible-label: root.busy != "" ? root.busy : root.asking ? root.go-text + "?" : "About SaveMem";
+            accessible-label: root.heading;
             FocusScope {
                 capture-key-pressed(e) => {
-                    if (e.text == Key.Escape && root.busy == "") { root.asking = false; root.about = false; return accept; }
+                    if (e.text == Key.Escape) { root.close-question(); return accept; }
                     reject
                 }
                 VerticalLayout {
                     padding: 24px;
                     spacing: 16px;
-                    Words { text: root.busy != "" ? root.busy : root.asking ? root.go-text + "?" : "SaveMem " + root.version; font-size: 22px; font-weight: 600; wrap: word-wrap; }
-                    if root.busy != "": Words { text: "If Windows asks for permission, choose Yes. This can take a few seconds."; color: Look.soft; wrap: word-wrap; }
-                    if root.asking && root.busy == "": ScrollView {
+                    Words { text: root.heading; font-size: 22px; font-weight: 600; wrap: word-wrap; }
+                    if root.shown == 1: ScrollView {
                         vertical-stretch: 1;
                         preferred-height: list.preferred-height;
                         list := VerticalLayout {
-                            spacing: 12px;
+                            spacing: 14px;
                             alignment: start;
                             for row in root.picked: VerticalLayout {
-                                Words { text: row.title; font-weight: 600; overflow: elide; }
-                                Words { text: row.detail; font-size: 14px; color: Look.soft; wrap: word-wrap; }
+                                spacing: 2px;
+                                Words { text: row.title; font-size: 15px; overflow: elide; }
+                                Words { text: row.detail; font-size: 13px; color: Look.soft; wrap: word-wrap; }
+                                if row.warning != "": Warning { text: row.warning; }
                             }
                         }
                     }
-                    if root.asking && root.busy == "": Words { text: "You can turn " + (root.picked-count == 1 ? "this" : "these") + " back on at any time. Windows may ask for your permission."; wrap: word-wrap; }
-                    if root.about && root.busy == "": Words {
+                    if root.shown == 1: Words { text: "You can turn " + (root.picked-count == 1 ? "this" : "these") + " back on at any time. Windows may ask for your permission."; wrap: word-wrap; }
+                    if root.shown == 2: Words {
                         text: "Shows what uses memory, turns off what you pick, and can turn it back on. It uses no internet and removes no apps.\n\nFree and open source (MIT or Apache 2.0). Built from WinRust. The window is made with Slint (slint.dev).";
                         wrap: word-wrap;
                     }
-                    if root.busy == "": HorizontalLayout {
+                    if root.shown == 3: Words { text: root.swap-picked.changes; wrap: word-wrap; }
+                    if root.shown == 3 && root.swap-in && root.swap-picked.warning != "": Rectangle {
+                        background: Look.warn;
+                        border-radius: 10px;
+                        VerticalLayout { padding: 12px; Warning { text: root.swap-picked.warning; } }
+                    }
+                    HorizontalLayout {
                         alignment: end;
-                        spacing: 10px;
-                        close := Push {
+                        spacing: 8px;
+                        Push {
                             in-dialog: true;
-                            text: root.asking ? (root.picked-count == 1 ? "Keep it on" : "Keep them on") : "Close";
+                            text: root.shown == 1 ? (root.picked-count == 1 ? "Keep it on" : "Keep them on") : root.shown == 2 ? "Close" : root.swap-in ? "Keep the original" : "Cancel";
                             init => { self.take-focus(); }
-                            clicked => { root.asking = false; root.about = false; }
+                            clicked => { root.close-question(); }
                         }
-                        if root.asking: Push { in-dialog: true; text: root.go-text; kind: Kind.main; clicked => { root.asking = false; root.turn-off(); } }
+                        if root.shown == 1: Push { in-dialog: true; text: root.go-text; kind: Kind.main; clicked => { if (root.asking) { root.asking = false; root.turn-off(); } } }
+                        if root.shown == 3: Push { in-dialog: true; text: root.swap-in ? "Swap in" : "Swap back"; kind: Kind.main; clicked => { if (root.asking-swap) { root.asking-swap = false; root.swap(root.swap-picked.id, root.swap-in); } } }
                     }
                 }
             }

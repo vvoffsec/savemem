@@ -1,0 +1,178 @@
+import { Palette } from "std-widgets.slint";
+
+export global Look {
+    // A question is open: the Tab key stays inside it.
+    in-out property <bool> modal;
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> ground: dark ? #141415 : #F6F6F7;
+    out property <color> card: dark ? #1C1C1E : #FFFFFF;
+    out property <color> raised: dark ? #29292C : #EFEFF1;
+    out property <color> ink: dark ? #EDEDEE : #18181A;
+    out property <color> soft: dark ? #A6A6AC : #5B5B61;
+    out property <color> line: dark ? #FFFFFF14 : #18181A14;
+    out property <color> edge: dark ? #85858C : #7C7C83;
+    // Green only ever means "memory you get back": the picks, their squares and the button that frees them.
+    out property <color> go: dark ? #3FD698 : #0B7550;
+    out property <color> go-over: dark ? #62E2AF : #095F41;
+    out property <color> go-ink: dark ? #06231A : #FFFFFF;
+    out property <color> tint: dark ? #1B2F27 : #EAF6F0;
+    out property <color> tint-over: dark ? #21392F : #DFF1E8;
+    out property <color> used: dark ? #787880 : #2B2B2F;
+    out property <color> free: dark ? #5E5E66 : #BDBDC3;
+    out property <color> gain: dark ? #3FD698 : #14A871;
+    out property <color> peek: dark ? #9ADBC0 : #7CC9AA;
+    out property <color> warn: dark ? #33280F : #FFF3DC;
+    out property <color> warn-ink: dark ? #FFDD9E : #5C3A00;
+}
+
+// One curve and four lengths for everything that moves. Slint skips every `animate` when "Animation effects" is off in Windows,
+// so nothing here uses `animation-tick()`, which would keep going.
+export global Motion {
+    out property <easing> ease: cubic-bezier(0.22, 1, 0.36, 1);
+    out property <duration> touch: 120ms; // hover, press
+    out property <duration> state: 180ms; // a tick, leaving
+    out property <duration> move: 280ms; // tabs, panels
+    out property <duration> count: 600ms; // the memory map and its number
+}
+
+// The item under the pointer shows its share of the memory map.
+export global Peek {
+    in-out property <string> owner;
+    in-out property <int> squares;
+    public function show(id: string, n: int) { owner = id; squares = n; }
+    public function hide(id: string) { if (owner == id) { owner = ""; squares = 0; } }
+}
+
+export component Words inherits Text {
+    color: Look.ink;
+    font-size: 14px;
+}
+
+export component Focus inherits Rectangle {
+    in property <bool> shown;
+    border-width: shown ? 2px : 0px;
+    border-color: Look.go;
+    border-radius: 10px;
+}
+
+export component Icon inherits Rectangle {
+    in property <string> commands;
+    in property <color> ink: Look.soft;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: root.ink;
+        stroke-width: 1.5px;
+        commands: root.commands;
+    }
+}
+
+// An arc that goes round while SaveMem works. With animations off it stands still, and the words next to it say what happens.
+export component Busy inherits Icon {
+    property <angle> turn: 0deg;
+    animate turn { duration: 900ms; iteration-count: -1; }
+    init => { self.turn = 360deg; }
+    function px(a: angle) -> float { 8 + 5.5 * cos(a) }
+    function py(a: angle) -> float { 8 + 5.5 * sin(a) }
+    commands: "M " + px(turn) + " " + py(turn) + " A 5.5 5.5 0 1 1 " + px(turn + 250deg) + " " + py(turn + 250deg);
+}
+
+export enum Kind { plain, main, quiet }
+
+export component Push inherits Rectangle {
+    in property <string> text;
+    in property <string> spoken: text;
+    in property <string> icon;
+    in property <bool> working;
+    in property <Kind> kind;
+    in property <bool> enabled: true;
+    in property <bool> in-dialog;
+    callback clicked;
+    callback focused(length, length);
+    property <color> ink: !enabled ? Look.soft : kind == Kind.main ? Look.go-ink : Look.ink;
+    public function take-focus() { keys.focus(); }
+
+    accessible-role: button;
+    accessible-label: spoken;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+
+    height: 36px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: inner.min-width;
+
+    Rectangle {
+        // A press pushes the button in by a pixel.
+        property <length> inset: touch.pressed ? 1px : 0px;
+        x: inset;
+        y: inset;
+        width: parent.width - 2 * inset;
+        height: parent.height - 2 * inset;
+        border-radius: 8px;
+        border-width: root.kind == Kind.plain ? 1px : 0px;
+        border-color: Look.line;
+        background: root.kind == Kind.main ? (!root.enabled ? Look.raised : touch.has-hover ? Look.go-over : Look.go)
+            : root.enabled && touch.has-hover ? Look.raised : root.kind == Kind.plain ? Look.card : Look.raised.with-alpha(0);
+        animate background { duration: Motion.touch; }
+        animate inset { duration: Motion.touch; easing: Motion.ease; }
+    }
+    inner := HorizontalLayout {
+        padding-left: root.icon != "" ? 12px : 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "" && !root.working: VerticalLayout { alignment: center; Icon { commands: root.icon; ink: root.ink; } }
+        if root.icon != "" && root.working: VerticalLayout { alignment: center; Busy { ink: root.ink; } }
+        Words { text: root.text; vertical-alignment: center; color: root.ink; font-weight: root.kind == Kind.main ? 600 : 400; }
+    }
+    keys := FocusScope {
+        enabled: root.enabled && Look.modal == root.in-dialog;
+        focus-changed-event => { if (self.has-focus) { root.focused(root.absolute-position.y, root.height); } }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    Focus { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; shown: keys.has-focus; }
+}
+
+export component Tick inherits Rectangle {
+    in property <bool> on;
+    in property <bool> over;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    border-width: on ? 0px : 1.5px;
+    border-color: over ? Look.ink : Look.edge;
+    background: on ? Look.go : Look.card;
+    animate background, border-color { duration: Motion.touch; }
+    // The tick is drawn from left to right.
+    Rectangle {
+        x: 4px;
+        width: root.on ? 12px : 0px;
+        height: 100%;
+        clip: true;
+        animate width { duration: Motion.state; easing: Motion.ease; }
+        Path {
+            x: 0;
+            y: 5.5px;
+            width: 12px;
+            height: 9px;
+            viewbox-width: 12;
+            viewbox-height: 9;
+            stroke: Look.go-ink;
+            stroke-width: 2px;
+            commands: "M 1.2 4.6 L 4.5 7.8 L 10.8 1.2";
+        }
+    }
+}

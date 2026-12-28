@@ -39,4 +39,6 @@ $app = Start-Process "$PWD/target/release/SaveMem.exe" -PassThru
 Start-Sleep 8
 Check (-not $app.HasExited) 'the window is open'
 $app.Refresh(); "The window uses $([int]($app.PrivateMemorySize64 / 1MB)) MB"
+$cpu = $app.TotalProcessorTime; Start-Sleep 5; $app.Refresh()
+"While idle for 5 seconds it used $([int]($app.TotalProcessorTime - $cpu).TotalMilliseconds) ms of processor time"
 $app.Kill()
