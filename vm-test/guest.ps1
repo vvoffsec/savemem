@@ -45,7 +45,7 @@ function Run-Cli {
     $out = (& $cli @args 2>&1 | Out-String).Trim()
     $code = $LASTEXITCODE
     Say "> savemem-cli $args  [$([int]((Get-Date) - $t).TotalSeconds) s]`n$out"
-    if ($code) { throw "savemem-cli $args ended with $code`: $out" }
+    if ($code) { throw "savemem-cli $args ended with 0x$('{0:x8}' -f $code): $out" }
     $out
 }
 
@@ -76,14 +76,19 @@ try {
     $step = $plan[$n]
     $did = @($does[$step] | Where-Object { $_ })
     Say "=== $step (Windows started $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime))"
-    if ($step -eq 'warm-up') { Say ((Get-ComputerInfo OsName, OsVersion, OsBuildNumber, CsNumberOfLogicalProcessors, OsTotalVisibleMemorySize | Out-String).Trim()); Start-Sleep 600 }
+    if ($step -eq 'warm-up') { Say ((Get-ComputerInfo OsName, OsVersion, OsBuildNumber, CsNumberOfLogicalProcessors, OsTotalVisibleMemorySize | Out-String).Trim())
+        Say "$(Get-Item $cli | Select-Object Length, LastWriteTime)  C runtime: $(Test-Path $env:SystemRoot\System32\vcruntime140.dll)  Defender: $(Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Resources)"
+        Run-Cli snapshot "$dir\first.txt" | Out-Null # if SaveMem can't run here, know it now
+        Run-Cli swap | Out-Null
+        Start-Sleep 600
+    }
     else {
         Start-Sleep 60
         Shot "$step-after-1-minute"
         Start-Sleep 300
         $used = foreach ($i in 1..7) {
             $f = "$dir\$step-$i.txt"
-            & $cli snapshot $f | Out-Null
+            Run-Cli snapshot $f | Out-Null
             [long]((Get-Content $f)[1] -split "`t")[1]
             Start-Sleep 20
         }
