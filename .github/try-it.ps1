@@ -5,6 +5,12 @@ $cli = "$PWD/target/release/savemem-cli.exe"
 function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
 function Invoke-SaveMem { & $cli @args; Check ($LASTEXITCODE -eq 0) "savemem-cli $args" }
 
+# This machine has the Visual C++ files, but a clean Windows doesn't.
+foreach ($exe in 'SaveMem', 'savemem-cli') {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/target/release/$exe.exe"))
+    Check ($text -notmatch '(?i)vcruntime\d+\.dll') "$exe runs without the Visual C++ files"
+}
+
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
 $listed = [regex]::Matches((Get-Content src/catalog.rs -Raw), '(?m)^    svc\("(\w+)"') | ForEach-Object { $_.Groups[1].Value }
 Check ($listed.Count -eq 18) 'found the services that SaveMem handles'
