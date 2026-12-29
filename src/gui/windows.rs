@@ -26,11 +26,11 @@ fn swaps() -> Result<Vec<Swap>, String> {
         Swap {
             id: v.swap.id.into(), title: v.swap.title.into(), gains: v.swap.gains.into(), loses: v.swap.loses.into(), state, message: message.into(),
             mem: mb(if state == SwapState::Swapped { v.winrust } else { v.windows }).into(),
-            warning: if desktop { "If this goes wrong, you can be left without a taskbar. Signing out and in again brings the Windows one back in most cases.".into() } else { "".into() },
+            warning: v.swap.warning.into(), experimental: v.swap.experimental,
             changes: match (state, desktop) {
                 (SwapState::Original, true) => "SaveMem installs WinRust's taskbar, desktop and file manager. They take over when you sign in again. Folders open in the new file manager right away.",
                 (SwapState::Original, false) => "SaveMem installs WinRust's search and turns Windows Search off once the new one works. This can take a few minutes. The new search can see the names of all files on this PC.",
-                (_, true) => "The Windows taskbar, desktop and File Explorer come back now. Save your work in open folder windows first.",
+                (_, true) => "The Windows taskbar, desktop and File Explorer come back now, and open folder windows close. Your settings for the new desktop will be deleted.",
                 (_, false) => "Windows Search comes back now. It may need some time to read your files again.",
             }.into(),
         }

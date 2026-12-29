@@ -28,6 +28,7 @@ export enum SwapState { original, swapped, waiting, problem }
 export struct Swap {
     id: string,
     title: string,
+    experimental: bool,
     gains: string,
     loses: string,
     warning: string,
@@ -63,6 +64,7 @@ component SwapRow inherits Rectangle {
                 spacing: 10px;
                 alignment: start;
                 Words { text: root.entry.title; font-size: 15px; font-weight: 600; }
+                if root.entry.experimental: Words { text: "Experimental"; font-size: 13px; font-weight: 600; vertical-alignment: center; color: Look.warn-ink; }
                 Words {
                     text: root.original ? "Windows original" : root.entry.state == SwapState.swapped ? "Swapped" : root.entry.state == SwapState.waiting ? "Waiting for your next sign-in" : "Problem";
                     font-size: 13px;

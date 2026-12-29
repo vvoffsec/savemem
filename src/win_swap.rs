@@ -6,7 +6,7 @@ use windows_sys::Win32::{
     Security::{Authorization::ConvertSidToStringSidW, *},
     Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW},
     System::{SystemInformation::GetSystemDirectoryW, Threading::*, WindowsProgramming::DRIVE_FIXED},
-    UI::{Shell::FOLDERID_ProgramFiles, WindowsAndMessaging::FindWindowW},
+    UI::{Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_RoamingAppData}, WindowsAndMessaging::FindWindowW},
 };
 
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
@@ -133,11 +133,55 @@ fn windows_taskbar() -> bool {
     unsafe { !FindWindowW(w("Shell_TrayWnd").as_ptr(), null()).is_null() }
 }
 
+/// Where the bar writes down the Windows settings that it changes while it runs: the taskbar's mode, the color of the taskbar and
+/// the touchpad's swipes. Its `--restore` puts them back and deletes the files.
+fn notes() -> Vec<PathBuf> {
+    let Ok(d) = win::folder(&FOLDERID_RoamingAppData) else { return vec![] };
+    ["taskbar-state", "system-theme", "touchpad-swipes"].map(|n| d.join(format!("topbar-{n}.txt"))).into()
+}
+
+/// A file that WinRust's programs put directly into AppData\Roaming.
+fn loose(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "launcher-hotkey.txt" || ((n.starts_with("topbar-") || n.starts_with("winrust-")) && (n.ends_with(".txt") || n.ends_with(".tmp")))
+}
+
+/// What WinRust's programs save for the user: settings, history and copies of pictures.
+fn data() -> Vec<PathBuf> {
+    let mut v = vec![];
+    for (at, folders) in [(&FOLDERID_RoamingAppData, &["WinRust", "rust-explorer"][..]), (&FOLDERID_LocalAppData, &["WinRust", "rust-explorer", "rs-shell", "rs-search", "reshell"]), (&FOLDERID_ProgramData, &["WinRust"])] {
+        if let Ok(d) = win::folder(at) {
+            v.extend(folders.iter().map(|f| d.join(f)));
+        }
+    }
+    if let Some(files) = win::folder(&FOLDERID_RoamingAppData).ok().and_then(|d| fs::read_dir(d).ok()) {
+        v.extend(files.flatten().filter(|f| loose(&f.file_name().to_string_lossy())).map(|f| f.path()));
+    }
+    v.retain(|p| p.symlink_metadata().is_ok());
+    v
+}
+
+fn data_key(sid: &str) -> String {
+    format!(r"HKU\{sid}\Software\WinRust")
+}
+
+fn delete_data(sid: &str) -> Result<(), String> {
+    let keep = notes(); // one that is still there has a setting that could not be put back
+    for p in data().into_iter().filter(|p| !keep.contains(p)) {
+        if p.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        } else {
+            remove_folder(&p)?;
+        }
+    }
+    Windows.delete_key(&data_key(sid))
+}
+
 /// Ends the desktop's programs and makes sure that the Windows taskbar is back.
 fn give_taskbar_back(bar: &Path, had_bar: bool) -> Result<(), String> {
     let up = || (0..75).any(|_| windows_taskbar() || { sleep(Duration::from_millis(200)); false });
-    // without a bar that ran, --restore would only reset the user's own taskbar setting
-    if (had_bar || !windows_taskbar()) && bar.exists() {
+    // without a bar that ran, --restore would only reset the user's own taskbar setting. A bar that ended by itself left its notes
+    if (had_bar || !windows_taskbar() || notes().iter().any(|f| f.exists())) && bar.exists() {
         let _ = quiet(bar, &["--restore"]);
         if up() {
             return Ok(());
@@ -168,7 +212,7 @@ fn remove_folder(p: &Path) -> Result<(), String> {
 }
 
 /// `Sys::swap_out`.
-pub(crate) fn swap_out(name: &str) -> Result<(), String> {
+pub(crate) fn swap_out(name: &str, sid: &str, clean: bool) -> Result<(), String> {
     let s = swap::find(name).ok_or("unknown swap")?;
     let pf = program_files()?;
     debug_privilege();
@@ -198,7 +242,7 @@ pub(crate) fn swap_out(name: &str) -> Result<(), String> {
         // the list of file names that the search kept for its next start
         remove_folder(&system32(r"config\systemprofile\AppData\Local\rs-search"))?;
     }
-    Ok(())
+    if clean { delete_data(sid) } else { Ok(()) }
 }
 
 /// One question to the new search. It says nothing until it has read the whole drive.
@@ -235,6 +279,10 @@ impl Parts for Windows {
             return Err(format!("there is a scheduled task named {} already, so this part was left alone", t.name));
         }
         my_sid()
+    }
+
+    fn has_data(&self, sid: &str) -> bool {
+        !data().is_empty() || self.has_key(&data_key(sid))
     }
 
     fn build(&self) -> u32 {

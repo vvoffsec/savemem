@@ -40,18 +40,25 @@ $diff = Compare-Object $before (Look)
 $diff | Out-String | Write-Host
 Check (-not $diff) 'undo put everything back'
 
-# WinRust's search in place of the Windows one, and back.
-function Look-Search {
+# WinRust's search and desktop in place of the Windows ones, and back.
+$programs = 'rs', 'rs-launcher', 'topbar', 'reshell', 'rust-explorer', 'rs-shell'
+function Look-Swaps {
     "WSearch=$((Get-Service WSearch -ErrorAction Ignore).StartType)"
-    "folder=$(Test-Path "$env:ProgramFiles\rs-search")"
-    "tasks=$((Get-ScheduledTask | Where-Object TaskName -like 'rs-*').TaskName)"
+    "restart=$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').AutoRestartShell)"
+    foreach ($f in 'rs-search', 'topbar', 'rust-explorer') { "$f=$(Test-Path "$env:ProgramFiles\$f")" }
+    foreach ($d in $env:APPDATA, $env:LOCALAPPDATA) { "saved=$((Get-ChildItem $d | Where-Object Name -match '^(WinRust|rs-|reshell|rust-explorer|topbar)').Name)" }
+    "tasks=$((Get-ScheduledTask | Where-Object TaskName -match '^(rs-|topbar$|reshell$)').TaskName)"
 }
-$before = Look-Search
+$before = Look-Swaps
 Invoke-SaveMem swap swap-search --yes
-Check ((Get-Process rs, rs-launcher -ErrorAction Ignore).Count -ge 2) "WinRust's search is running"
+Check (@(Get-Process rs, rs-launcher -ErrorAction Ignore).Count -ge 2) "WinRust's search is running"
+Invoke-SaveMem swap swap-desktop --yes # it would start at the next sign-in
+Check (@(Get-ScheduledTask topbar, reshell, rs-overlay).Count -eq 3) "WinRust's desktop is set up"
 Invoke-SaveMem undo
-Check (-not (Get-Process rs, rs-launcher -ErrorAction Ignore)) "WinRust's search is gone"
-Check (-not (Compare-Object $before (Look-Search))) 'the Windows search is back as it was'
+Check (-not (Get-Process $programs -ErrorAction Ignore)) "WinRust's programs are gone"
+$diff = Compare-Object $before (Look-Swaps)
+$diff | Out-String | Write-Host
+Check (-not $diff) 'the Windows parts are back as they were'
 
 # The window opens and stays open.
 $app = Start-Process "$PWD/target/release/SaveMem.exe" -PassThru

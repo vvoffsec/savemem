@@ -10,8 +10,11 @@ pub struct Swap {
     pub kind: Kind,
     pub id: &'static str,
     pub title: &'static str,
+    pub experimental: bool,
     pub gains: &'static str,
     pub loses: &'static str,
+    /// What to know before the swap; empty if there is nothing.
+    pub warning: &'static str,
     pub when: When,
     /// (folder under Program Files, program)
     pub files: &'static [(&'static str, &'static str)],
@@ -24,8 +27,10 @@ pub const SWAPS: &[Swap] = &[
         kind: Kind::Search,
         id: "swap-search",
         title: "File search",
+        experimental: false,
         gains: "Finds files by name on all your drives as you type. Press Alt+Space to open it.",
         loses: "Search in Start and on the taskbar stops working. Searching inside files and mail gets slower or finds less.",
+        warning: "",
         when: When::Now,
         files: &[("rs-search", "rs.exe"), ("rs-search", "rs-launcher.exe")],
         windows: &["SearchIndexer.exe", "SearchHost.exe", "SearchApp.exe", "SearchProtocolHost.exe", "SearchFilterHost.exe"],
@@ -34,8 +39,10 @@ pub const SWAPS: &[Swap] = &[
         kind: Kind::Desktop,
         id: "swap-desktop",
         title: "Taskbar, desktop and File Explorer",
+        experimental: true,
         gains: "A lighter taskbar, Start menu, desktop and file manager take over at each sign-in.",
         loses: "Add-ons for the Windows taskbar or desktop stop working, such as Fences and StartAllBack. Some Windows features may look different or be missing.",
+        warning: "This is experimental: it was only tested on a clean Windows 11, not with games, several screens or sleep. If the taskbar doesn't come up, sign out and in again. If that doesn't help, press Ctrl+Shift+Esc, choose Run new task, open SaveMem and swap back.",
         when: When::SignIn,
         files: &[("topbar", "topbar.exe"), ("topbar", "reshell.exe"), ("rust-explorer", "rust-explorer.exe"), ("rust-explorer", "rs-shell.exe")],
         windows: &["explorer.exe"],
@@ -148,6 +155,8 @@ pub trait Parts: Sys {
     fn program_files(&self) -> String;
     /// Local NTFS drives.
     fn drives(&self) -> Vec<char>;
+    /// Whether there is anything already that WinRust's programs save for the user.
+    fn has_data(&self, sid: &str) -> bool;
     fn put(&mut self, folder: &str, exe: &str) -> Result<(), String>;
     fn add_task(&mut self, t: &Task) -> Result<(), String>;
     fn run_task(&mut self, name: &str) -> Result<(), String>;
@@ -203,9 +212,11 @@ pub fn swap_in(sys: &mut dyn Parts, undo: &Path, s: &Swap) -> Result<(), String>
     }
     let sid = sys.ready(s)?;
     let changes = changes(s.kind, sys, &sid);
+    // what the other swap has saved since then doesn't count
+    let fresh = before.iter().find_map(|e| match e.old { Old::Swap { fresh, .. } => Some(fresh), _ => None }).unwrap_or_else(|| !sys.has_data(&sid));
     let mut after = before.clone();
     // first in the file, so the last to be undone: Windows' own part is back before SaveMem's goes
-    after.push(Entry { id: s.id.into(), old: Old::Swap { name: s.id.into(), sid: sid.clone() } });
+    after.push(Entry { id: s.id.into(), old: Old::Swap { name: s.id.into(), sid: sid.clone(), fresh } });
     let mut new_keys: Vec<&str> = vec![];
     for c in &changes {
         match c {
@@ -263,7 +274,7 @@ mod tests {
 
     /// A PC whose changing calls can be made to fail one after the other.
     #[derive(Default, Clone, PartialEq, Debug)]
-    struct Pc { svc: BTreeMap<String, (String, bool)>, reg: BTreeMap<(String, String), Val>, keys: BTreeSet<String>, files: BTreeSet<String>, tasks: BTreeSet<String>, running: BTreeSet<String>, winrust: bool, deaf: bool }
+    struct Pc { svc: BTreeMap<String, (String, bool)>, reg: BTreeMap<(String, String), Val>, keys: BTreeSet<String>, files: BTreeSet<String>, tasks: BTreeSet<String>, running: BTreeSet<String>, winrust: bool, deaf: bool, data: bool }
     #[derive(Clone)]
     struct Test { pc: Pc, calls: usize, fail_at: usize }
 
@@ -293,8 +304,10 @@ mod tests {
         }
         fn has_key(&self, k: &str) -> bool { self.pc.keys.contains(k) || self.pc.reg.keys().any(|(x, _)| x.starts_with(k)) }
         fn delete_key(&mut self, k: &str) -> Result<(), String> { self.call()?; self.pc.reg.retain(|(x, _), _| !x.starts_with(k)); Ok(()) }
-        fn swap_out(&mut self, name: &str) -> Result<(), String> {
+        fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String> {
             self.call()?;
+            assert_eq!(sid, SID);
+            self.pc.data &= !clean;
             let s = find(name).unwrap();
             for t in task_names(s.kind) { self.pc.tasks.remove(&t); self.pc.running.remove(&t); }
             for (f, e) in s.files { self.pc.files.remove(&format!(r"{f}\{e}")); }
@@ -306,6 +319,7 @@ mod tests {
         fn build(&self) -> u32 { 26200 }
         fn program_files(&self) -> String { r"C:\Program Files".into() }
         fn drives(&self) -> Vec<char> { vec!['C', 'D'] }
+        fn has_data(&self, _: &str) -> bool { self.pc.data }
         fn put(&mut self, f: &str, e: &str) -> Result<(), String> { self.call()?; self.pc.files.insert(format!(r"{f}\{e}")); Ok(()) }
         fn add_task(&mut self, t: &Task) -> Result<(), String> { self.call()?; self.pc.tasks.insert(t.name.clone()); Ok(()) }
         fn run_task(&mut self, n: &str) -> Result<(), String> { self.call()?; self.pc.running.insert(n.into()); Ok(()) }
@@ -444,6 +458,35 @@ mod tests {
             std::fs::write(&p, l).unwrap();
             assert!(journal::load(&p).is_err(), "{l}");
         }
+    }
+
+    /// Undo deletes what WinRust's programs saved, but not what was there before, and not while the other swap still uses it.
+    #[test]
+    fn saved_settings_go_with_the_last_swap() {
+        let ids = |s: &Swap| [s.id.to_string()];
+        for (first, second) in [(0, 1), (1, 0)] {
+            for (out, then) in [(first, second), (second, first)] {
+                let (p, mut t) = (file("data"), Test::new());
+                swap_in(&mut t, &p, &SWAPS[first]).unwrap();
+                t.pc.data = true; // the programs run
+                swap_in(&mut t, &p, &SWAPS[second]).unwrap();
+                engine::undo(&mut t, &p, &ids(&SWAPS[out])).unwrap();
+                assert!(t.pc.data);
+                engine::undo(&mut t, &p, &ids(&SWAPS[then])).unwrap();
+                assert_eq!(t.pc, Test::new().pc);
+            }
+            let (p, mut t) = (file("data-all"), Test::new());
+            swap_in(&mut t, &p, &SWAPS[first]).unwrap();
+            t.pc.data = true;
+            swap_in(&mut t, &p, &SWAPS[second]).unwrap();
+            engine::undo(&mut t, &p, &[]).unwrap();
+            assert_eq!(t.pc, Test::new().pc);
+        }
+        let (p, mut t) = (file("data-before"), Test::new());
+        t.pc.data = true;
+        swap_in(&mut t, &p, &SWAPS[1]).unwrap();
+        engine::undo(&mut t, &p, &[]).unwrap();
+        assert!(t.pc.data);
     }
 
     #[test]

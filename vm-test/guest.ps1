@@ -61,9 +61,19 @@ function Get-Config {
     $c['Shell'] = "$((Get-ItemProperty "$nt\Winlogon").Shell)"
     foreach ($k in "$nt\Image File Execution Options\SearchHost.exe", 'HKCU:\Software\rs-shell',
         'HKCU:\Software\Classes\Directory', 'HKCU:\Software\Classes\Folder', 'HKCU:\Software\Classes\Drive') { $c[$k] = "$(Test-Path $k)" }
+    # the bar changes these by itself while it runs
+    $c['taskbar color'] = "$((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize -ErrorAction Ignore).SystemUsesLightTheme)"
+    $c['swipes'] = "$((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad -ErrorAction Ignore) | Select-Object ThreeFinger* | ConvertTo-Json -Compress)"
     foreach ($f in $folders) { $c[$f] = "$(Test-Path $f)" }
+    $c['saved'] = (Get-Left) -join ', '
     $c['tasks'] = @(Get-ScheduledTask -TaskPath \ | Where-Object TaskName -match '^(rs-|topbar|reshell|savemem-explorer)' | ForEach-Object TaskName | Sort-Object) -join ' '
     $c
+}
+# What WinRust's programs save for the user.
+function Get-Left {
+    'WinRust', 'rs-shell', 'rs-search', 'reshell', 'rust-explorer' | ForEach-Object { "$env:ProgramData\$_", "$env:APPDATA\$_", "$env:LOCALAPPDATA\$_" } | Where-Object { Test-Path $_ }
+    Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData -File | ForEach-Object FullName
+    Get-Item HKCU:\Software\WinRust -ErrorAction Ignore | ForEach-Object Name
 }
 function Count($name) { @(Get-Process $name -ErrorAction Ignore).Count }
 # The Explorer that shows the taskbar and desktop; folder windows and helpers have arguments.
@@ -146,12 +156,11 @@ try {
         if ($step -like 'after-*') {
             $first = Get-Content "$dir\original.json" -Raw | ConvertFrom-Json
             foreach ($k in $config.Keys) { if ("$($first.$k)" -ne $config[$k]) { $r.problems += "$k was `"$($first.$k)`" and is now `"$($config[$k])`"" } }
-            $left = "$env:ProgramData\WinRust", "$env:APPDATA\WinRust", "$env:LOCALAPPDATA\WinRust", "$env:LOCALAPPDATA\rs-shell", "$env:LOCALAPPDATA\rs-search" | Where-Object { Test-Path $_ }
-            Say "Left behind: $(($left | ForEach-Object { $_; Get-ChildItem $_ -Recurse -File | ForEach-Object { "   $($_.FullName) $($_.Length)" } }) -join "`n")"
         }
         if ($step -eq 'before-1') { $config | ConvertTo-Json | Set-Content "$dir\original.json" }
 
         if ($did) {
+            Say "Saved by WinRust's programs: $((Get-Left) -join ', ')"
             Run-Cli undo | Out-Null
             Start-Sleep 15
             if (-not (Get-ShellExplorer)) { $r.problems += "Windows' own taskbar was not back right after undo" }

@@ -190,7 +190,10 @@ mod app {
             return Ok(());
         };
         let s = all.iter().find(|v| v.swap.id.eq_ignore_ascii_case(n)).ok_or(format!("SaveMem has no part named \"{n}\""))?.swap;
-        println!("{}\n  {}\n  {}", s.title, s.gains, s.loses);
+        println!("{}{}\n  {}\n  {}", s.title, if s.experimental { " (experimental)" } else { "" }, s.gains, s.loses);
+        if !s.warning.is_empty() {
+            println!("  {}", s.warning);
+        }
         if !names.contains(&"--yes") {
             println!("\nNothing was changed. Add --yes to do this.");
             return Ok(());

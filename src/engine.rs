@@ -16,7 +16,7 @@ pub trait Sys {
     /// Deletes a key and all in it. One that is gone already is fine.
     fn delete_key(&mut self, key: &str) -> Result<(), String>;
     /// Ends SaveMem's copies of the swapped programs, removes their files and tasks, and gives Windows its own part back.
-    fn swap_out(&mut self, name: &str) -> Result<(), String>;
+    fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +89,7 @@ pub fn turn_off(sys: &mut dyn Sys, undo: &Path, id: &str, changes: &[Change]) ->
     for (i, (c, _)) in todo.iter().enumerate() {
         if let Err(e) = apply(sys, c).map(|running| still |= running) {
             // take back what this item changed so far; if that works the undo file goes back too
-            let back = todo[..i].iter().all(|(_, old)| restore(sys, old).is_ok());
+            let back = todo[..i].iter().all(|(_, old)| restore(sys, old, false).is_ok());
             if back {
                 journal::save(undo, &before)?;
             }
@@ -111,7 +111,7 @@ pub(crate) fn apply(sys: &mut dyn Sys, c: &Change) -> Result<bool, String> {
     }
 }
 
-fn restore(sys: &mut dyn Sys, old: &Old) -> Result<(), String> {
+fn restore(sys: &mut dyn Sys, old: &Old, last_swap: bool) -> Result<(), String> {
     match old {
         Old::Service { name, start, running } => {
             if sys.service(name).is_none() {
@@ -125,7 +125,7 @@ fn restore(sys: &mut dyn Sys, old: &Old) -> Result<(), String> {
         }
         Old::Reg { key, name, val } => sys.write(key, name, val),
         Old::NoKey { key } => sys.delete_key(key),
-        Old::Swap { name, .. } => sys.swap_out(name),
+        Old::Swap { name, sid, fresh } => sys.swap_out(name, sid, *fresh && last_swap),
     }
 }
 
@@ -139,12 +139,15 @@ pub fn undo(sys: &mut dyn Sys, file: &Path, ids: &[String]) -> Result<Vec<Undone
     let entries = journal::load(file)?;
     let mut keep = vec![];
     let mut out: Vec<Undone> = vec![];
+    // the swaps share a folder for their settings, so it stays until the last one goes back
+    let mut swaps = entries.iter().filter(|e| matches!(e.old, Old::Swap { .. })).count();
     for e in entries.into_iter().rev() {
         if !ids.is_empty() && !ids.iter().any(|i| i.eq_ignore_ascii_case(&e.id)) {
             keep.push(e);
             continue;
         }
-        let r = restore(sys, &e.old);
+        let r = restore(sys, &e.old, swaps == 1);
+        swaps -= usize::from(r.is_ok() && matches!(e.old, Old::Swap { .. }));
         match out.iter_mut().find(|u| u.id == e.id) {
             Some(u) => if r.is_err() { u.result = r.clone() },
             None => out.push(Undone { id: e.id.clone(), result: r.clone() }),
@@ -185,7 +188,7 @@ mod tests {
         }
         fn has_key(&self, k: &str) -> bool { self.reg.keys().any(|(x, _)| x == k) }
         fn delete_key(&mut self, _: &str) -> Result<(), String> { unreachable!() }
-        fn swap_out(&mut self, _: &str) -> Result<(), String> { unreachable!() }
+        fn swap_out(&mut self, _: &str, _: &str, _: bool) -> Result<(), String> { unreachable!() }
     }
 
     const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";

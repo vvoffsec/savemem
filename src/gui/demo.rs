@@ -77,7 +77,7 @@ fn swaps() -> Vec<Swap> {
         let state = match (done.iter().any(|d| d == s.id), desktop) { (false, _) => SwapState::Original, (true, true) => SwapState::Waiting, (true, false) => SwapState::Swapped };
         Swap {
             id: s.id.into(), title: s.title.into(), gains: s.gains.into(), loses: s.loses.into(), state, mem: report::mb(m(if desktop { 121 } else { 86 })).into(),
-            warning: if desktop { "If this goes wrong, you can be left without a taskbar.".into() } else { "".into() },
+            warning: s.warning.into(), experimental: s.experimental,
             message: if state == SwapState::Waiting { "Sign out and in again to see it.".into() } else { "".into() },
             changes: "SaveMem saves the Windows settings first, so you can swap back at any time.".into(),
         }

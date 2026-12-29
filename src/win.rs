@@ -352,8 +352,8 @@ impl Sys for Windows {
         Ok(())
     }
 
-    fn swap_out(&mut self, name: &str) -> Result<(), String> {
-        crate::win_swap::swap_out(name)
+    fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String> {
+        crate::win_swap::swap_out(name, sid, clean)
     }
 }
 
