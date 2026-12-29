@@ -15,6 +15,9 @@ pub struct Swap {
     pub loses: &'static str,
     /// What to know before the swap; empty if there is nothing.
     pub warning: &'static str,
+    /// What happens, for the question before the swap and before the swap back.
+    pub asks_in: &'static str,
+    pub asks_back: &'static str,
     pub when: When,
     /// (folder under Program Files, program)
     pub files: &'static [(&'static str, &'static str)],
@@ -28,9 +31,11 @@ pub const SWAPS: &[Swap] = &[
         id: "swap-search",
         title: "File search",
         experimental: false,
-        gains: "Finds files by name on all your drives as you type. Press Alt+Space to open it.",
-        loses: "Search in Start and on the taskbar stops working. Searching inside files and mail gets slower or finds less.",
+        gains: "Finds files by name as you type. Press Alt+Space to open it. In our test it saved about 75 MB.",
+        loses: "Search in Start and on the taskbar stops working for everyone who uses this PC. Only you get the new search. Searching inside files and mail gets slower or finds less.",
         warning: "",
+        asks_in: "SaveMem installs WinRust's search and turns Windows Search off once the new one works. This can take a few minutes. Search in Start and on the taskbar then stops working. The new search can see the names of all files on this PC's own drives.",
+        asks_back: "Windows Search comes back now. It may need some time to read your files again. Once no part is swapped, the settings and history of the new programs are deleted.",
         when: When::Now,
         files: &[("rs-search", "rs.exe"), ("rs-search", "rs-launcher.exe")],
         windows: &["SearchIndexer.exe", "SearchHost.exe", "SearchApp.exe", "SearchProtocolHost.exe", "SearchFilterHost.exe"],
@@ -40,9 +45,11 @@ pub const SWAPS: &[Swap] = &[
         id: "swap-desktop",
         title: "Taskbar, desktop and File Explorer",
         experimental: true,
-        gains: "A lighter taskbar, Start menu, desktop and file manager take over at each sign-in.",
+        gains: "A lighter taskbar, Start menu, desktop and file manager take over at each sign-in. In our test they saved about 14 MB.",
         loses: "Add-ons for the Windows taskbar or desktop stop working, such as Fences and StartAllBack. Some Windows features may look different or be missing.",
-        warning: "This is experimental: it was only tested on a clean Windows 11, not with games, several screens or sleep. If the taskbar doesn't come up, sign out and in again. If that doesn't help, press Ctrl+Shift+Esc, choose Run new task, open SaveMem and swap back.",
+        warning: "This is experimental: it was only tested on a clean Windows 11, not on Windows 10 or with games, several screens, sleep or several users. Save your work before you sign out, and keep SaveMem.exe to swap back. If the taskbar doesn't come up, sign out and in again. If that doesn't help, press Ctrl+Shift+Esc, choose Run new task, open SaveMem.exe and choose Swap back.",
+        asks_in: "SaveMem installs WinRust's taskbar, desktop and file manager. They take over when you sign in again. Folders open in the new file manager right away.",
+        asks_back: "The Windows taskbar, desktop and File Explorer come back now, and open folder windows close. Once no part is swapped, the settings and history of the new programs are deleted.",
         when: When::SignIn,
         files: &[("topbar", "topbar.exe"), ("topbar", "reshell.exe"), ("rust-explorer", "rust-explorer.exe"), ("rust-explorer", "rs-shell.exe")],
         windows: &["explorer.exe"],
@@ -58,6 +65,8 @@ pub const WINRUST_FOLDERS: &[&str] = &["WinRust", "rs-search", "topbar", "rust-e
 
 const IFEO: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const SEARCH_WINDOWS: &[&str] = &["SearchHost.exe", "SearchApp.exe", "SearchUI.exe"];
+/// rs-launcher closes the search window while exactly this is its "debugger".
+const NO_WINDOW: &str = "cmd.exe /c exit";
 const WINLOGON: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
 const SHELL_SWITCH: &str = r"Software\rs-shell";
 const FOLDER_KINDS: &[&str] = &["Directory", "Folder", "Drive"];
@@ -69,6 +78,20 @@ fn folder_verb(kind: &str) -> String {
 /// The search window of Start and the taskbar, by Windows build.
 pub fn search_window(build: u32) -> &'static str {
     match build { ..19041 => "SearchUI.exe", 19041..22000 => "SearchApp.exe", _ => "SearchHost.exe" }
+}
+
+/// Whether another program has taken over a key that a swap made, so undo leaves it alone.
+pub fn taken_over(sys: &dyn Sys, key: &str) -> bool {
+    let (key, name, ours): (String, &str, fn(&str) -> bool) = match of_user(key) {
+        Some(SHELL_SWITCH) => return false,
+        Some(_) => (format!(r"{key}\command"), "", |t| t.to_ascii_lowercase().contains(r"\rust-explorer\rust-explorer.exe")),
+        None => (key.into(), "Debugger", |t| t == NO_WINDOW),
+    };
+    match sys.read(&key, name) {
+        Val::Missing => false,
+        Val::Text(t) => !ours(&t),
+        _ => true,
+    }
 }
 
 pub fn valid_sid(s: &str) -> bool {
@@ -98,6 +121,13 @@ pub fn known_value(key: &str, name: &str) -> bool {
     }
 }
 
+/// Whether a shortcut (.lnk) opens WinRust's file manager. The path is in it as plain or wide text.
+pub fn points_to_file_manager(lnk: &[u8]) -> bool {
+    const EXE: &[u8] = br"\rust-explorer\rust-explorer.exe";
+    let wide: Vec<u8> = EXE.iter().flat_map(|b| [*b, 0]).collect();
+    [EXE, &wide].iter().any(|t| lnk.windows(t.len()).any(|x| x.eq_ignore_ascii_case(t)))
+}
+
 /// A scheduled task. The desktop's programs run with the user's normal rights.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
@@ -110,15 +140,17 @@ pub struct Task {
 
 impl Task {
     pub fn xml(&self, program_files: &str) -> String {
-        self.xml_for(&format!(r"{program_files}\{}\{}", self.exe.0, self.exe.1))
+        self.xml_for(&format!(r"{program_files}\{}\{}", self.exe.0, self.exe.1), true)
     }
 
-    pub(crate) fn xml_for(&self, path: &str) -> String {
+    /// `starts`: by itself, at the sign-in or when Windows starts.
+    pub(crate) fn xml_for(&self, path: &str, starts: bool) -> String {
         let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
         let (trigger, who) = match &self.user {
             Some(u) => (format!("<LogonTrigger><UserId>{u}</UserId></LogonTrigger>"), format!("<UserId>{u}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>")),
             None => ("<BootTrigger/>".into(), "<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>".into()),
         };
+        let trigger = if starts { trigger } else { String::new() };
         let args = if self.args.is_empty() { String::new() } else { format!("<Arguments>{}</Arguments>", esc(&self.args)) };
         // priority 4: the default (7) also slows the disk access of everything the program starts
         format!(
@@ -157,6 +189,8 @@ pub trait Parts: Sys {
     fn drives(&self) -> Vec<char>;
     /// Whether there is anything already that WinRust's programs save for the user.
     fn has_data(&self, sid: &str) -> bool;
+    /// Whether the Windows taskbar hides itself. WinRust's bar changes that.
+    fn taskbar_hides(&self) -> bool;
     fn put(&mut self, folder: &str, exe: &str) -> Result<(), String>;
     fn add_task(&mut self, t: &Task) -> Result<(), String>;
     fn run_task(&mut self, name: &str) -> Result<(), String>;
@@ -177,8 +211,7 @@ fn changes(kind: Kind, sys: &dyn Parts, sid: &str) -> Vec<Change> {
             if !sys.has_key(&key) {
                 v.push(Change::NewKey(key.clone()));
             }
-            // rs-launcher closes the search window while this exact value is there
-            v.push(text(&key, "Debugger", "cmd.exe /c exit".into()));
+            v.push(text(&key, "Debugger", NO_WINDOW.into()));
             v
         }
         Kind::Desktop => {
@@ -212,11 +245,12 @@ pub fn swap_in(sys: &mut dyn Parts, undo: &Path, s: &Swap) -> Result<(), String>
     }
     let sid = sys.ready(s)?;
     let changes = changes(s.kind, sys, &sid);
-    // what the other swap has saved since then doesn't count
-    let fresh = before.iter().find_map(|e| match e.old { Old::Swap { fresh, .. } => Some(fresh), _ => None }).unwrap_or_else(|| !sys.has_data(&sid));
+    // what this person's other swap has saved since then doesn't count
+    let fresh = before.iter().find_map(|e| match &e.old { Old::Swap { fresh, sid: s, .. } if *s == sid => Some(*fresh), _ => None }).unwrap_or_else(|| !sys.has_data(&sid));
+    let hides = s.kind == Kind::Desktop && sys.taskbar_hides();
     let mut after = before.clone();
     // first in the file, so the last to be undone: Windows' own part is back before SaveMem's goes
-    after.push(Entry { id: s.id.into(), old: Old::Swap { name: s.id.into(), sid: sid.clone(), fresh } });
+    after.push(Entry { id: s.id.into(), old: Old::Swap { name: s.id.into(), sid: sid.clone(), fresh, hides } });
     let mut new_keys: Vec<&str> = vec![];
     for c in &changes {
         match c {
@@ -274,16 +308,16 @@ mod tests {
 
     /// A PC whose changing calls can be made to fail one after the other.
     #[derive(Default, Clone, PartialEq, Debug)]
-    struct Pc { svc: BTreeMap<String, (String, bool)>, reg: BTreeMap<(String, String), Val>, keys: BTreeSet<String>, files: BTreeSet<String>, tasks: BTreeSet<String>, running: BTreeSet<String>, winrust: bool, deaf: bool, data: bool }
+    struct Pc { svc: BTreeMap<String, (String, bool)>, reg: BTreeMap<(String, String), Val>, keys: BTreeSet<String>, files: BTreeSet<String>, tasks: BTreeSet<String>, running: BTreeSet<String>, winrust: bool, deaf: bool, data: BTreeSet<String>, hides: bool, stranger: bool }
     #[derive(Clone)]
-    struct Test { pc: Pc, calls: usize, fail_at: usize }
+    struct Test { pc: Pc, calls: usize, fail_at: usize, locked: bool, sid: &'static str }
 
     impl Test {
         fn new() -> Test {
             let mut pc = Pc::default();
             pc.svc.insert("WSearch".into(), ("delayed-auto".into(), true));
             pc.reg.insert((WINLOGON.into(), "AutoRestartShell".into()), Val::Dword(1));
-            Test { pc, calls: 0, fail_at: usize::MAX }
+            Test { pc, calls: 0, fail_at: usize::MAX, locked: false, sid: SID }
         }
         fn call(&mut self) -> Result<(), String> {
             self.calls += 1;
@@ -293,7 +327,12 @@ mod tests {
 
     impl Sys for Test {
         fn service(&self, n: &str) -> Option<(String, bool)> { self.pc.svc.get(n).cloned() }
-        fn set_start(&mut self, n: &str, s: &str) -> Result<(), String> { self.call()?; self.pc.svc.get_mut(n).unwrap().0 = s.into(); Ok(()) }
+        fn set_start(&mut self, n: &str, s: &str) -> Result<(), String> {
+            if self.locked { return Err("denied for good".into()) }
+            self.call()?;
+            self.pc.svc.get_mut(n).unwrap().0 = s.into();
+            Ok(())
+        }
         fn stop(&mut self, n: &str) -> bool { self.pc.svc.get_mut(n).unwrap().1 = false; true }
         fn start(&mut self, n: &str) -> bool { self.pc.svc.get_mut(n).unwrap().1 = true; true }
         fn read(&self, k: &str, n: &str) -> Val { self.pc.reg.get(&(k.into(), n.into())).cloned().unwrap_or(Val::Missing) }
@@ -304,22 +343,24 @@ mod tests {
         }
         fn has_key(&self, k: &str) -> bool { self.pc.keys.contains(k) || self.pc.reg.keys().any(|(x, _)| x.starts_with(k)) }
         fn delete_key(&mut self, k: &str) -> Result<(), String> { self.call()?; self.pc.reg.retain(|(x, _), _| !x.starts_with(k)); Ok(()) }
-        fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String> {
+        fn may_swap_out(&self, _: &str, _: &str) -> Result<(), String> { if self.pc.stranger { Err("the person who swapped this has to swap it back".into()) } else { Ok(()) } }
+        fn swap_out(&mut self, name: &str, sid: &str, clean: bool, hides: bool) -> Result<(), String> {
             self.call()?;
-            assert_eq!(sid, SID);
-            self.pc.data &= !clean;
+            if clean { self.pc.data.remove(sid); }
             let s = find(name).unwrap();
+            if s.kind == Kind::Desktop { self.pc.hides = hides; }
             for t in task_names(s.kind) { self.pc.tasks.remove(&t); self.pc.running.remove(&t); }
             for (f, e) in s.files { self.pc.files.remove(&format!(r"{f}\{e}")); }
             Ok(())
         }
     }
     impl Parts for Test {
-        fn ready(&self, _: &Swap) -> Result<String, String> { if self.pc.winrust { Err("WinRust is installed".into()) } else { Ok(SID.into()) } }
+        fn ready(&self, _: &Swap) -> Result<String, String> { if self.pc.winrust { Err("WinRust is installed".into()) } else { Ok(self.sid.into()) } }
         fn build(&self) -> u32 { 26200 }
         fn program_files(&self) -> String { r"C:\Program Files".into() }
         fn drives(&self) -> Vec<char> { vec!['C', 'D'] }
-        fn has_data(&self, _: &str) -> bool { self.pc.data }
+        fn has_data(&self, sid: &str) -> bool { self.pc.data.contains(sid) }
+        fn taskbar_hides(&self) -> bool { self.pc.hides }
         fn put(&mut self, f: &str, e: &str) -> Result<(), String> { self.call()?; self.pc.files.insert(format!(r"{f}\{e}")); Ok(()) }
         fn add_task(&mut self, t: &Task) -> Result<(), String> { self.call()?; self.pc.tasks.insert(t.name.clone()); Ok(()) }
         fn run_task(&mut self, n: &str) -> Result<(), String> { self.call()?; self.pc.running.insert(n.into()); Ok(()) }
@@ -410,6 +451,16 @@ mod tests {
         assert_eq!(t.pc, start);
     }
 
+    /// Something on the PC never lets SaveMem change Windows Search.
+    #[test]
+    fn a_service_that_is_locked_does_not_block_the_way_back() {
+        let (p, mut t) = (file("locked"), Test::new());
+        t.locked = true;
+        let start = t.pc.clone();
+        assert!(swap_in(&mut t, &p, &SWAPS[0]).unwrap_err().ends_with("Everything was put back"));
+        assert_eq!((t.pc, p.exists()), (start, false));
+    }
+
     #[test]
     fn an_installed_winrust_and_other_programs_are_left_alone() {
         let (p, mut t) = (file("winrust"), Test::new());
@@ -468,25 +519,104 @@ mod tests {
             for (out, then) in [(first, second), (second, first)] {
                 let (p, mut t) = (file("data"), Test::new());
                 swap_in(&mut t, &p, &SWAPS[first]).unwrap();
-                t.pc.data = true; // the programs run
+                t.pc.data.insert(SID.into()); // the programs run
                 swap_in(&mut t, &p, &SWAPS[second]).unwrap();
                 engine::undo(&mut t, &p, &ids(&SWAPS[out])).unwrap();
-                assert!(t.pc.data);
+                assert!(t.pc.data.contains(SID));
                 engine::undo(&mut t, &p, &ids(&SWAPS[then])).unwrap();
                 assert_eq!(t.pc, Test::new().pc);
             }
             let (p, mut t) = (file("data-all"), Test::new());
             swap_in(&mut t, &p, &SWAPS[first]).unwrap();
-            t.pc.data = true;
+            t.pc.data.insert(SID.into());
             swap_in(&mut t, &p, &SWAPS[second]).unwrap();
             engine::undo(&mut t, &p, &[]).unwrap();
             assert_eq!(t.pc, Test::new().pc);
         }
         let (p, mut t) = (file("data-before"), Test::new());
-        t.pc.data = true;
+        t.pc.data.insert(SID.into());
         swap_in(&mut t, &p, &SWAPS[1]).unwrap();
         engine::undo(&mut t, &p, &[]).unwrap();
-        assert!(t.pc.data);
+        assert!(t.pc.data.contains(SID));
+    }
+
+    /// Two people swapped one part each. Each one's saved files follow their own swap.
+    #[test]
+    fn saved_settings_belong_to_one_person() {
+        const OTHER: &str = "S-1-5-21-1-2-3-1002";
+        for order in [[0, 1], [1, 0]] {
+            let (p, mut t) = (file("two"), Test::new());
+            t.pc.data.insert(OTHER.into());
+            swap_in(&mut t, &p, &SWAPS[0]).unwrap();
+            t.pc.data.insert(SID.into());
+            t.sid = OTHER;
+            swap_in(&mut t, &p, &SWAPS[1]).unwrap();
+            for i in order {
+                engine::undo(&mut t, &p, &[SWAPS[i].id.into()]).unwrap();
+            }
+            assert_eq!(t.pc.data.iter().collect::<Vec<_>>(), [OTHER]);
+        }
+    }
+
+    #[test]
+    fn a_taskbar_that_hides_itself_does_so_again() {
+        for hides in [false, true] {
+            let (p, mut t) = (file("hides"), Test::new());
+            t.pc.hides = hides;
+            swap_in(&mut t, &p, &SWAPS[1]).unwrap();
+            t.pc.hides = true; // WinRust's bar
+            engine::undo(&mut t, &p, &[]).unwrap();
+            assert_eq!(t.pc.hides, hides);
+        }
+    }
+
+    #[test]
+    fn a_refused_swap_back_changes_nothing() {
+        let (p, mut t) = (file("stranger"), Test::new());
+        swap_in(&mut t, &p, &SWAPS[1]).unwrap();
+        t.pc.stranger = true;
+        let (pc, saved) = (t.pc.clone(), std::fs::read_to_string(&p).unwrap());
+        let out = engine::undo(&mut t, &p, &[]).unwrap();
+        assert!(out.len() == 1 && out[0].result.is_err());
+        assert_eq!((t.pc.clone(), std::fs::read_to_string(&p).unwrap()), (pc, saved));
+        t.pc.stranger = false;
+        engine::undo(&mut t, &p, &[]).unwrap();
+        assert_eq!(t.pc, Test::new().pc);
+    }
+
+    /// While anything of the swap could not be put back, its programs stay: folders may still open with them.
+    #[test]
+    fn programs_stay_until_all_else_is_back() {
+        for s in SWAPS {
+            let (p, mut t) = (file("stay"), Test::new());
+            swap_in(&mut t, &p, s).unwrap();
+            t.fail_at = t.calls + 1;
+            engine::undo(&mut t, &p, &[]).unwrap();
+            assert!(!t.pc.files.is_empty());
+            engine::undo(&mut t, &p, &[]).unwrap();
+            assert_eq!(t.pc, Test::new().pc);
+        }
+    }
+
+    #[test]
+    fn what_another_program_took_over_stays() {
+        let (p, mut t) = (file("taken"), Test::new());
+        for s in SWAPS { swap_in(&mut t, &p, s).unwrap(); }
+        let theirs = Val::Text(r#""C:\Files\files.exe" "%1""#.into());
+        let verb = format!(r"HKU\{SID}\Software\Classes\Folder\shell\open\command");
+        t.write(&verb, "", &theirs).unwrap();
+        t.write(&format!(r"{IFEO}\SearchHost.exe"), "Debugger", &theirs).unwrap();
+        assert!(engine::undo(&mut t, &p, &[]).unwrap().iter().all(|u| u.result.is_ok()));
+        assert_eq!((t.read(&verb, ""), t.read(&format!(r"{IFEO}\SearchHost.exe"), "Debugger")), (theirs.clone(), theirs));
+        assert!(!t.has_key(&format!(r"HKU\{SID}\Software\Classes\Drive\shell\open")) && !p.exists());
+    }
+
+    #[test]
+    fn shortcuts_to_the_file_manager_are_found() {
+        let path = r"C:\Program Files\Rust-Explorer\rust-explorer.exe";
+        let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(points_to_file_manager(path.as_bytes()) && points_to_file_manager(&[&[0x4C, 0, 0][..], &wide].concat()));
+        assert!(!points_to_file_manager(br"C:\Windows\explorer.exe") && !points_to_file_manager(b""));
     }
 
     #[test]

@@ -29,3 +29,16 @@ index 8199626..2a346cf 100644
 @@ -73 +73 @@ pub(crate) fn store_shown() -> bool {
 -    if mac() { i18n::style::glass_cfg().store } else { opt(Opt::NoStore) == 0 }
 +    false // SaveMem: its copy offers no add-ons to download
+diff --git a/plugins/topbar/src/settings/about.rs b/plugins/topbar/src/settings/about.rs
+index 2a6536b..232e874 100644
+--- a/plugins/topbar/src/settings/about.rs
++++ b/plugins/topbar/src/settings/about.rs
+@@ -64,0 +65 @@ pub(super) fn rows() -> Vec<Row> {
++    v.pop(); // SaveMem: no "Check for updates", because WinRust's installer would break SaveMem's undo
+diff --git a/plugins/topbar/src/status/wifi.rs b/plugins/topbar/src/status/wifi.rs
+index d382ab0..bd754b6 100644
+--- a/plugins/topbar/src/status/wifi.rs
++++ b/plugins/topbar/src/status/wifi.rs
+@@ -262 +262 @@ unsafe fn ask_network() -> (i32, bool, bool) {
+-    set_probe_wanted(!hint_online);
++    set_probe_wanted(false); // SaveMem: its copy doesn't call 1.1.1.1 and 8.8.8.8 to check; the icon shows what Windows says

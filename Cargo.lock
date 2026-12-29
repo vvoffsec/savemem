@@ -3614,6 +3614,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "savemem"
 version = "0.4.3"
 dependencies = [
+ "miniz_oxide 0.9.1",
  "slint",
  "slint-build",
  "windows-sys 0.61.2",

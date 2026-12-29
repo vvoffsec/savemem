@@ -49,6 +49,34 @@ function Run-Cli {
     $out
 }
 
+# The same as somebody who opens SaveMem without administrator rights sees it.
+function Run-Limited($line) {
+    $file = "$env:TEMP\limited.txt"
+    Remove-Item $file -ErrorAction Ignore
+    $who = New-ScheduledTaskPrincipal -UserId tester -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask savemem-look -Action (New-ScheduledTaskAction cmd.exe "/c $cli $line > $file 2>&1") -Principal $who -Force | Out-Null
+    Start-ScheduledTask savemem-look
+    foreach ($i in 1..30) { Start-Sleep 2; if ((Test-Path $file) -and (Get-ScheduledTask savemem-look).State -eq 'Ready') { break } }
+    Unregister-ScheduledTask savemem-look -Confirm:$false
+    $out = "$(Get-Content $file -Raw -ErrorAction Ignore)".Trim()
+    Say "> savemem-cli $line  [without administrator rights]`n$out"
+    $out
+}
+
+# Whether the Windows taskbar hides itself: what Explorer says, and what it saved for the next sign-in.
+function Get-AutoHide {
+    if (-not ('SaveMemTest.Taskbar' -as [type])) {
+        Add-Type -Namespace SaveMemTest -Name Taskbar -MemberDefinition '
+            [StructLayout(LayoutKind.Sequential)] public struct Data { public uint size; public IntPtr window; public uint message, edge; public int left, top, right, bottom; public IntPtr param; }
+            [DllImport("shell32.dll")] public static extern UIntPtr SHAppBarMessage(uint message, ref Data data);'
+    }
+    $d = New-Object 'SaveMemTest.Taskbar+Data'
+    $d.size = [Runtime.InteropServices.Marshal]::SizeOf($d)
+    $now = [SaveMemTest.Taskbar]::SHAppBarMessage(4, [ref]$d).ToUInt64() -band 1 # ABM_GETSTATE, ABS_AUTOHIDE
+    $saved = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3 -ErrorAction Ignore).Settings
+    "now=$now saved=$(if ($saved.Count -gt 8) { $saved[8] -band 1 } else { 0 })"
+}
+
 # Everything that a swap can change, as Windows has it now.
 $folders = 'rs-search', 'topbar', 'rust-explorer' | ForEach-Object { "$env:ProgramFiles\$_" }
 $folders += "$env:SystemRoot\System32\config\systemprofile\AppData\Local\rs-search"
@@ -64,14 +92,27 @@ function Get-Config {
     # the bar changes these by itself while it runs
     $c['taskbar color'] = "$((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize -ErrorAction Ignore).SystemUsesLightTheme)"
     $c['swipes'] = "$((Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad -ErrorAction Ignore) | Select-Object ThreeFinger* | ConvertTo-Json -Compress)"
+    $c['taskbar hides itself'] = Get-AutoHide
     foreach ($f in $folders) { $c[$f] = "$(Test-Path $f)" }
     $c['saved'] = (Get-Left) -join ', '
     $c['tasks'] = @(Get-ScheduledTask -TaskPath \ | Where-Object TaskName -match '^(rs-|topbar|reshell|savemem-explorer)' | ForEach-Object TaskName | Sort-Object) -join ' '
     $c
 }
-# What WinRust's programs save for the user.
+# What WinRust's programs save for the user and undo has to delete. It keeps what the user made or added with them ($kept).
+$kept = 'mods', 'store', 'notepad-session', 'regedit-backups', 'registry-backups'
 function Get-Left {
-    'WinRust', 'rs-shell', 'rs-search', 'reshell', 'rust-explorer' | ForEach-Object { "$env:ProgramData\$_", "$env:APPDATA\$_", "$env:LOCALAPPDATA\$_" } | Where-Object { Test-Path $_ }
+    foreach ($root in $env:ProgramData, $env:APPDATA, $env:LOCALAPPDATA) {
+        foreach ($name in 'WinRust', 'rs-shell', 'rs-search', 'reshell', 'rust-explorer', 'topbar-taskband') {
+            if (-not (Test-Path "$root\$name")) { continue }
+            $in = @(Get-ChildItem "$root\$name" -Force)
+            if ($name -in 'WinRust', 'rs-search' -and ($in | Where-Object Name -in $kept)) { $in | Where-Object Name -notin $kept | ForEach-Object FullName }
+            else { "$root\$name" }
+        }
+    }
+    "$env:TEMP\rx-drag.log" | Where-Object { Test-Path $_ }
+    $shell = New-Object -ComObject WScript.Shell
+    Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk" -ErrorAction Ignore |
+        Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -match '\\rust-explorer\.exe$' } | ForEach-Object FullName
     Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData -File | ForEach-Object FullName
     Get-Item HKCU:\Software\WinRust -ErrorAction Ignore | ForEach-Object Name
 }
@@ -123,9 +164,14 @@ try {
             problems = @()
         }
         Send "file?name=$step-snapshot.txt" (Get-Content "$dir\$step-4.txt" -Raw) | Out-Null
-        Run-Cli swap | Out-Null
+        $views = [ordered]@{ 'as administrator' = Run-Cli swap; 'without administrator rights' = '' }
+        if ($did -like 'swap-*') { $views['without administrator rights'] = Run-Limited swap }
         Shot $step
 
+        foreach ($id in @($did -like 'swap-*')) {
+            if ($step -eq 'broken-desktop') { continue }
+            foreach ($v in $views.Keys) { if ($views[$v] -notmatch "$id\s.*\(swapped\)") { $r.problems += "SaveMem $v does not say that $id is swapped and runs" } }
+        }
         if ($did -contains 'swap-search') {
             foreach ($p in 'rs', 'rs-launcher') { if (-not (Count $p)) { $r.problems += "$p does not run" } }
             foreach ($p in 'SearchHost', 'SearchIndexer') { if (Count $p) { $r.problems += "Windows' $p still runs" } }
@@ -137,6 +183,8 @@ try {
             $ErrorActionPreference = 'Stop'
             Say "rs zebraproof: $found`nrs explorer.exe: $all"
             Say "Right after searching: $(& $of @('rs', 'rs-launcher') | ForEach-Object { "$($_.Name) $([math]::Round($_.WorkingSetPrivate / 1MB, 1)) MB ($([math]::Round($_.PrivateBytes / 1MB, 1)) committed)" })"
+            # without a server, rs.exe reads the drive itself, which works here because this script is an administrator
+            if ("$found$all" -match 'no server running') { $r.problems += 'the search service did not answer' }
             if ($found -notmatch 'zebraproof\.txt') { $r.problems += 'the new search did not find a new file' }
             if ($all -notmatch 'Windows\\explorer\.exe') { $r.problems += 'the new search did not find explorer.exe' }
             Remove-Item "$dir\zebraproof.txt"
@@ -165,6 +213,8 @@ try {
             Start-Sleep 15
             if (-not (Get-ShellExplorer)) { $r.problems += "Windows' own taskbar was not back right after undo" }
             foreach ($p in 'rs', 'rs-launcher', 'topbar', 'reshell', 'rust-explorer', 'rs-shell') { if (Count $p) { $r.problems += "$p still runs after undo" } }
+            $first = Get-Content "$dir\original.json" -Raw | ConvertFrom-Json
+            if ((Get-AutoHide) -ne $first.'taskbar hides itself') { $r.problems += "right after undo the taskbar's auto-hide is `"$(Get-AutoHide)`", and was `"$($first.'taskbar hides itself')`"" }
             Shot "$step-undone"
         }
         Send "file?name=$step.json" ($r | ConvertTo-Json -Depth 5) | Out-Null

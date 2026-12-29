@@ -11,7 +11,7 @@ static OFF: Mutex<Vec<String>> = Mutex::new(vec![]);
 static SWAPPED: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 fn items() -> Vec<Item> {
-    let mut v: Vec<Item> = [("DiagTrack", 31), ("MapsBroker", 6), ("WSearch", 86), ("Spooler", 12)].iter()
+    let mut v: Vec<Item> = [("DiagTrack", 31), ("MapsBroker", 6), ("WSearch", 9), ("Spooler", 12)].iter()
         .filter_map(|(n, x)| catalog::SERVICES.iter().find(|s| s.name == *n).map(|s| report::service_item(s, Mem::Own(m(*x))))).collect();
     let procs = [("Widgets.exe", 148), ("msedge.exe", 212), ("Discord.exe", 384)].map(|(n, x)| report::Proc { pid: 1, name: n.into(), private: m(x), working: 0 });
     v.extend(catalog::SETTINGS.iter().map(|s| report::setting_item(s, &procs)));
@@ -29,7 +29,7 @@ pub fn look() -> Result<View, String> {
     let used = gb(9.4) - freed;
     let procs: Vec<report::Proc> = [
         ("chrome.exe", 1890), ("llama-server.exe", 210), ("claude.exe", 640), ("claude.exe", 330), ("Discord.exe", 384), ("msedge.exe", 212), ("Widgets.exe", 148), ("explorer.exe", 121),
-        ("SearchIndexer.exe", 86), ("svchost.exe", 410), ("MemCompression", 620),
+        ("SearchIndexer.exe", 9), ("SearchHost.exe", 70), ("svchost.exe", 410), ("MemCompression", 620),
     ].iter().enumerate().map(|(pid, (name, x))| report::Proc { pid: pid as u32, name: name.to_string(), private: m(*x), working: m(*x) }).chain((100..130).map(|pid| report::Proc { pid, name: format!("small-{pid}.exe"), private: m(9), working: m(9) })).collect();
     let measured = Measured { files: HashMap::from([(0, m(140)), (1, m(1710)), (2, m(60))]), common: m(190), pools: m(730), drivers: m(60), cache: m(120), tables: m(190), held: m(310), graphics: m(540), unsaved: m(70) };
     Ok(View {
@@ -76,10 +76,10 @@ fn swaps() -> Vec<Swap> {
         let desktop = s.kind == swap::Kind::Desktop;
         let state = match (done.iter().any(|d| d == s.id), desktop) { (false, _) => SwapState::Original, (true, true) => SwapState::Waiting, (true, false) => SwapState::Swapped };
         Swap {
-            id: s.id.into(), title: s.title.into(), gains: s.gains.into(), loses: s.loses.into(), state, mem: report::mb(m(if desktop { 121 } else { 86 })).into(),
+            id: s.id.into(), title: s.title.into(), gains: s.gains.into(), loses: s.loses.into(), state, mem: report::mb(m(if desktop { 121 } else { 79 })).into(),
             warning: s.warning.into(), experimental: s.experimental,
             message: if state == SwapState::Waiting { "Sign out and in again to see it.".into() } else { "".into() },
-            changes: "SaveMem saves the Windows settings first, so you can swap back at any time.".into(),
+            changes: if state == SwapState::Original { s.asks_in } else { s.asks_back }.into(),
         }
     }).collect()
 }

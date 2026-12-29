@@ -53,6 +53,7 @@ jobs:
           New-Item got\all -ItemType Directory | Out-Null
           Get-ChildItem got -Recurse -Filter *.exe | Move-Item -Destination got\all
           $env:SAVEMEM_PARTS = (Resolve-Path got\all).Path
+          "SAVEMEM_PARTS=$env:SAVEMEM_PARTS" >> $env:GITHUB_ENV # for try-it.ps1
           cargo build --release --locked
           exit $LASTEXITCODE
       - name: Turn items off and back on, and swap both parts, on this throwaway machine

@@ -22,17 +22,11 @@ fn swaps() -> Result<Vec<Swap>, String> {
             ops::SwapState::Waiting => (SwapState::Waiting, "Sign out and in again to see it. If you already did, it didn't start, and Windows kept its own."),
             ops::SwapState::Stopped => (SwapState::Problem, "The new search isn't running. Restart your PC, or swap back."),
         };
-        let desktop = v.swap.kind == swap::Kind::Desktop;
         Swap {
             id: v.swap.id.into(), title: v.swap.title.into(), gains: v.swap.gains.into(), loses: v.swap.loses.into(), state, message: message.into(),
             mem: mb(if state == SwapState::Swapped { v.winrust } else { v.windows }).into(),
             warning: v.swap.warning.into(), experimental: v.swap.experimental,
-            changes: match (state, desktop) {
-                (SwapState::Original, true) => "SaveMem installs WinRust's taskbar, desktop and file manager. They take over when you sign in again. Folders open in the new file manager right away.",
-                (SwapState::Original, false) => "SaveMem installs WinRust's search and turns Windows Search off once the new one works. This can take a few minutes. The new search can see the names of all files on this PC.",
-                (_, true) => "The Windows taskbar, desktop and File Explorer come back now, and open folder windows close. Your settings for the new desktop will be deleted.",
-                (_, false) => "Windows Search comes back now. It may need some time to read your files again.",
-            }.into(),
+            changes: if state == SwapState::Original { v.swap.asks_in } else { v.swap.asks_back }.into(),
         }
     }).collect())
 }
@@ -55,8 +49,8 @@ pub fn swap(id: &str, swap_in: bool) -> Report {
             r.done = Some((format!("{title}: {}", if swap_in { "swapped in" } else { "swapped back" }), if later { "Sign out and in again to see it.".into() } else if swap_in { "You can swap back here at any time.".into() } else { "Windows uses its own again.".into() }));
         }
         Ok(_) => {
-            let why = reason().and_then(|f| std::fs::read_to_string(f).ok()).map_or(String::new(), |t| format!(" {t}."));
-            r.problems.push(format!("Couldn't swap {title}{}.{why}", if swap_in { " in" } else { " back" }));
+            let why = reason().and_then(|f| std::fs::read_to_string(f).ok()).map_or(String::new(), |t| format!(": {t}"));
+            r.problems.push(format!("Couldn't swap {title}{}{why}.", if swap_in { " in" } else { " back" }));
         }
         Err(e) => r.problems.push(e),
     }

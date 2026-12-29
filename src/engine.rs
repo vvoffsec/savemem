@@ -1,5 +1,5 @@
 //! Turning things off and back on. All Windows calls go through `Sys`, so this can be tested without Windows.
-use crate::journal::{self, Entry, Old, Val};
+use crate::{journal::{self, Entry, Old, Val}, swap};
 use std::path::Path;
 
 pub trait Sys {
@@ -16,7 +16,10 @@ pub trait Sys {
     /// Deletes a key and all in it. One that is gone already is fine.
     fn delete_key(&mut self, key: &str) -> Result<(), String>;
     /// Ends SaveMem's copies of the swapped programs, removes their files and tasks, and gives Windows its own part back.
-    fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String>;
+    /// `clean`: also what they saved for the user. `hides`: the user's Windows taskbar hides itself.
+    fn swap_out(&mut self, name: &str, sid: &str, clean: bool, hides: bool) -> Result<(), String>;
+    /// Err = why this swap can't be undone now. Asked before anything changes.
+    fn may_swap_out(&self, name: &str, sid: &str) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,15 +120,20 @@ fn restore(sys: &mut dyn Sys, old: &Old, last_swap: bool) -> Result<(), String> 
             if sys.service(name).is_none() {
                 return Ok(()); // it was uninstalled since: nothing to put back
             }
-            sys.set_start(name, start)?;
+            // a write that changes nothing may still be refused, and then the item could never be undone
+            if sys.service(name).is_some_and(|s| s.0 != *start) {
+                sys.set_start(name, start)?;
+            }
             if *running && !sys.service(name).is_some_and(|s| s.1) {
                 sys.start(name); // if it does not start now, it does at the next restart
             }
             Ok(())
         }
+        Old::Reg { key, name, val } if key.starts_with("HKLM") && sys.read(key, name) == *val => Ok(()),
         Old::Reg { key, name, val } => sys.write(key, name, val),
+        Old::NoKey { key } if swap::taken_over(sys, key) => Ok(()), // another program uses it now
         Old::NoKey { key } => sys.delete_key(key),
-        Old::Swap { name, sid, fresh } => sys.swap_out(name, sid, *fresh && last_swap),
+        Old::Swap { name, sid, fresh, hides } => sys.swap_out(name, sid, *fresh && last_swap, *hides),
     }
 }
 
@@ -139,15 +147,35 @@ pub fn undo(sys: &mut dyn Sys, file: &Path, ids: &[String]) -> Result<Vec<Undone
     let entries = journal::load(file)?;
     let mut keep = vec![];
     let mut out: Vec<Undone> = vec![];
-    // the swaps share a folder for their settings, so it stays until the last one goes back
-    let mut swaps = entries.iter().filter(|e| matches!(e.old, Old::Swap { .. })).count();
+    let picked = |e: &Entry| ids.is_empty() || ids.iter().any(|i| i.eq_ignore_ascii_case(&e.id));
+    for e in entries.iter().filter(|e| picked(e)) {
+        if let Old::Swap { name, sid, .. } = &e.old && let Err(why) = sys.may_swap_out(name, sid) {
+            out.push(Undone { id: e.id.clone(), result: Err(why) });
+        }
+    }
+    let refused: Vec<String> = out.iter().map(|u| u.id.clone()).collect();
+    // a person's swaps share a folder for their settings, so it stays until the last one goes back
+    let mut swaps: Vec<String> = entries.iter().filter_map(|e| match &e.old { Old::Swap { sid, .. } => Some(sid.clone()), _ => None }).collect();
     for e in entries.into_iter().rev() {
-        if !ids.is_empty() && !ids.iter().any(|i| i.eq_ignore_ascii_case(&e.id)) {
+        if !picked(&e) || refused.contains(&e.id) {
             keep.push(e);
             continue;
         }
-        let r = restore(sys, &e.old, swaps == 1);
-        swaps -= usize::from(r.is_ok() && matches!(e.old, Old::Swap { .. }));
+        let r = match &e.old {
+            Old::Swap { sid, .. } => {
+                // something still points to these programs, so they stay for the next try
+                if out.iter().any(|u| u.id == e.id && u.result.is_err()) {
+                    keep.push(e);
+                    continue;
+                }
+                let r = restore(sys, &e.old, swaps.iter().filter(|s| *s == sid).count() == 1);
+                if r.is_ok() && let Some(i) = swaps.iter().position(|s| s == sid) {
+                    swaps.remove(i);
+                }
+                r
+            }
+            _ => restore(sys, &e.old, false),
+        };
         match out.iter_mut().find(|u| u.id == e.id) {
             Some(u) => if r.is_err() { u.result = r.clone() },
             None => out.push(Undone { id: e.id.clone(), result: r.clone() }),
@@ -188,7 +216,8 @@ mod tests {
         }
         fn has_key(&self, k: &str) -> bool { self.reg.keys().any(|(x, _)| x == k) }
         fn delete_key(&mut self, _: &str) -> Result<(), String> { unreachable!() }
-        fn swap_out(&mut self, _: &str, _: &str, _: bool) -> Result<(), String> { unreachable!() }
+        fn swap_out(&mut self, _: &str, _: &str, _: bool, _: bool) -> Result<(), String> { unreachable!() }
+        fn may_swap_out(&self, _: &str, _: &str) -> Result<(), String> { unreachable!() }
     }
 
     const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";

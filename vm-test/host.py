@@ -195,6 +195,7 @@ if __name__ == "__main__":
                 state["failed"].append("the VM stopped answering too often; the last progress picture shows where")
                 break
             resets += 1
+            state["notes"].append(f"Windows stopped answering at {name}, and the VM was reset")
             qmp("system_reset")
             state["last"] = time.time()
     if vm.poll() is None:

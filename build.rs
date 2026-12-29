@@ -9,8 +9,10 @@ fn parts() {
         for exe in ["rs.exe", "rs-launcher.exe", "topbar.exe", "reshell.exe", "rust-explorer.exe", "rs-shell.exe"] {
             let file = Path::new(&dir).join(exe);
             println!("cargo:rerun-if-changed={}", file.display());
-            if let Ok(p) = fs::canonicalize(file) {
-                list += &format!("({exe:?}, include_bytes!({p:?})),");
+            if let Ok(program) = fs::read(file) {
+                let packed = Path::new(&env::var_os("OUT_DIR").unwrap()).join(exe).with_extension("packed");
+                fs::write(&packed, miniz_oxide::deflate::compress_to_vec(&program, 9)).unwrap();
+                list += &format!("({exe:?}, include_bytes!({packed:?})),");
             }
         }
         assert!(!list.is_empty(), "SAVEMEM_PARTS: there are no programs in this folder");

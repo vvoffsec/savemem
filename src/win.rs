@@ -3,7 +3,7 @@ use crate::{engine::Sys, journal::Val, report::{Proc, Svc, Totals}};
 use std::{ffi::c_void, path::PathBuf, ptr::{null, null_mut}, thread::sleep, time::Duration};
 use windows_sys::Win32::{
     Foundation::*,
-    Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+    Security::{Authorization::ConvertStringSidToSidW, GetTokenInformation, LookupAccountSidW, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     Storage::Packaging::Appx::GetCurrentPackageFullName,
     System::{
         Com::CoTaskMemFree, Console::*, Registry::*, RemoteDesktop::*, Services::*, SystemInformation::*,
@@ -201,6 +201,27 @@ fn key_exists(root: HKEY, sub: &[u16]) -> bool {
     }
 }
 
+/// Whether the user still has an account. Deleting one can leave its profile behind.
+pub(crate) fn has_account(sid: &str) -> bool {
+    let known = unsafe {
+        let mut p = null_mut();
+        if ConvertStringSidToSidW(w(sid).as_ptr(), &mut p) == 0 {
+            return false;
+        }
+        let (mut name, mut domain, mut n, mut d, mut kind) = ([0u16; 257], [0u16; 257], 257, 257, 0);
+        let ok = LookupAccountSidW(null(), p, name.as_mut_ptr(), &mut n, domain.as_mut_ptr(), &mut d, &mut kind) != 0;
+        let known = ok || GetLastError() != ERROR_NONE_MAPPED; // any other error, such as no way to the company's server, says nothing
+        LocalFree(p.cast());
+        known
+    };
+    known && key_exists(HKEY_LOCAL_MACHINE, &w(&format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}")))
+}
+
+/// true = the key belongs to a user whose account was deleted, and its settings went with it.
+fn is_void(key: &str) -> bool {
+    key.strip_prefix(r"HKU\").and_then(|k| k.split('\\').next()).is_some_and(|sid| !key_exists(HKEY_USERS, &w(sid)) && !has_account(sid))
+}
+
 /// The settings of a user who is not signed in are not there: then "it is gone" must not pass for "it is put back".
 fn user_is_here(key: &str) -> Result<(), String> {
     match key.split('\\').collect::<Vec<_>>()[..] {
@@ -312,6 +333,9 @@ impl Sys for Windows {
         if key.starts_with("HKCU") {
             own_registry()?;
         }
+        if *v == Val::Missing && is_void(key) {
+            return Ok(());
+        }
         user_is_here(key)?;
         let (root, sub) = split(key);
         let set = |ty, data: &[u8]| unsafe { RegSetKeyValueW(root, sub.as_ptr(), w(name).as_ptr(), ty, data.as_ptr().cast(), data.len() as u32) };
@@ -337,6 +361,9 @@ impl Sys for Windows {
     }
 
     fn delete_key(&mut self, key: &str) -> Result<(), String> {
+        if is_void(key) {
+            return Ok(());
+        }
         user_is_here(key)?;
         let (root, sub) = split(key);
         match unsafe { RegDeleteTreeW(root, sub.as_ptr()) } {
@@ -352,8 +379,12 @@ impl Sys for Windows {
         Ok(())
     }
 
-    fn swap_out(&mut self, name: &str, sid: &str, clean: bool) -> Result<(), String> {
-        crate::win_swap::swap_out(name, sid, clean)
+    fn swap_out(&mut self, name: &str, sid: &str, clean: bool, hides: bool) -> Result<(), String> {
+        crate::win_swap::swap_out(name, sid, clean, hides)
+    }
+
+    fn may_swap_out(&self, name: &str, sid: &str) -> Result<(), String> {
+        crate::win_swap::may_swap_out(name, sid)
     }
 }
 
@@ -399,6 +430,19 @@ pub(crate) fn folder(id: &windows_sys::core::GUID) -> Result<PathBuf, String> {
         let s = text(p);
         CoTaskMemFree(p.cast());
         if rc != 0 || s.is_empty() { Err("cannot find a Windows folder that SaveMem needs".into()) } else { Ok(PathBuf::from(s)) }
+    }
+}
+
+/// Only one SaveMem at a time may change the PC, or one could undo what the other is still doing. Held until it is dropped.
+pub fn lock(undo: &std::path::Path) -> Result<Option<std::fs::File>, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let f = undo.with_file_name("lock");
+    let _ = std::fs::create_dir_all(f.parent().unwrap_or(&f));
+    match std::fs::OpenOptions::new().write(true).create(true).access_mode(GENERIC_WRITE | 0x1_0000 /* DELETE */).share_mode(0).custom_flags(DELETE_ON_CLOSE).open(&f) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => Err("SaveMem is still busy with another change; try again in a few minutes".into()),
+        Err(_) => Ok(None), // no right to write there: the change itself says so
     }
 }
 

@@ -60,7 +60,7 @@ pub fn turn_off(items: &[&Item]) -> Vec<Outcome> {
         let result = if i.machine && !win::is_admin() {
             Err("needs administrator rights".into())
         } else {
-            win::undo_file(i.machine).and_then(|f| engine::turn_off(&mut Windows, &f, &i.id, &i.changes))
+            win::undo_file(i.machine).and_then(|f| win::lock(&f).and_then(|_lock| engine::turn_off(&mut Windows, &f, &i.id, &i.changes)))
         };
         let freed = (pid != 0 && result == Ok(Off::Done)).then(|| {
             sleep(Duration::from_millis(500)); // the process ends just after its service
@@ -85,7 +85,9 @@ pub fn turned_off() -> Result<Vec<(String, bool)>, String> {
 
 /// Turns items back on; all of them when `ids` is empty. Only the kind asked for: machine-wide, or the user's own.
 pub fn turn_on(ids: &[String], machine: bool) -> Result<Vec<Undone>, String> {
-    engine::undo(&mut Windows, &win::undo_file(machine)?, ids)
+    let file = win::undo_file(machine)?;
+    let _lock = win::lock(&file)?;
+    engine::undo(&mut Windows, &file, ids)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -135,5 +137,7 @@ pub fn swaps() -> Result<Vec<SwapView>, String> {
 /// `turn_on(&[id], true)` swaps back.
 pub fn swap_in(id: &str) -> Result<(), String> {
     let s = swap::find(id).ok_or("SaveMem does not know this part")?;
-    swap::swap_in(&mut Windows, &win::undo_file(true)?, s)
+    let file = win::undo_file(true)?;
+    let _lock = win::lock(&file)?;
+    swap::swap_in(&mut Windows, &file, s)
 }

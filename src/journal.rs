@@ -20,8 +20,8 @@ pub enum Old {
     /// A registry key that was not there. Undo deletes it with everything in it.
     NoKey { key: String },
     /// A part of Windows was swapped for the user with this SID. Undo removes SaveMem's files and scheduled tasks, and also what
-    /// WinRust's programs saved if there was nothing of theirs before (`fresh`).
-    Swap { name: String, sid: String, fresh: bool },
+    /// WinRust's programs saved if there was nothing of theirs before (`fresh`). `hides`: the user's Windows taskbar hides itself.
+    Swap { name: String, sid: String, fresh: bool, hides: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +29,9 @@ pub struct Entry {
     pub id: String,
     pub old: Old,
 }
+
+/// By `fresh` + 2 * `hides`.
+const SWAP_NOTES: [&str; 4] = ["-", "fresh", "hides", "fresh,hides"];
 
 pub const START_MODES: &[&str] = &["auto", "delayed-auto", "demand", "disabled"];
 
@@ -57,7 +60,7 @@ impl Entry {
                 vec!["reg".into(), self.id.clone(), key.clone(), name.clone(), v]
             }
             Old::NoKey { key } => vec!["nokey".into(), self.id.clone(), key.clone(), "-".into(), "-".into()],
-            Old::Swap { name, sid, fresh } => vec!["swap".into(), self.id.clone(), name.clone(), sid.clone(), if *fresh { "fresh" } else { "-" }.into()],
+            Old::Swap { name, sid, fresh, hides } => vec!["swap".into(), self.id.clone(), name.clone(), sid.clone(), SWAP_NOTES[usize::from(*fresh) + 2 * usize::from(*hides)].into()],
         };
         if f.iter().any(|x| x.chars().any(char::is_control)) {
             return Err("the name has characters that cannot be saved".into());
@@ -91,7 +94,10 @@ impl Entry {
                 Old::Reg { key: a.into(), name: b.into(), val }
             }
             "nokey" if b == "-" && c == "-" && swap::known_key(a) => Old::NoKey { key: a.into() },
-            "swap" if matches!(c, "-" | "fresh") && swap::find(a).is_some() && swap::valid_sid(b) => Old::Swap { name: a.into(), sid: b.into(), fresh: c == "fresh" },
+            "swap" if swap::find(a).is_some() && swap::valid_sid(b) => {
+                let n = SWAP_NOTES.iter().position(|x| *x == c)?;
+                Old::Swap { name: a.into(), sid: b.into(), fresh: n & 1 == 1, hides: n & 2 == 2 }
+            }
             _ => return None,
         };
         Some(Entry { id: id.into(), old })

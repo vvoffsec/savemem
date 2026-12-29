@@ -26,7 +26,7 @@ pub const SERVICES: &[Service] = &[
     svc("DPS", "Problem detection", "Windows troubleshooters stop working.", false),
     svc("WdiServiceHost", "Troubleshooter helper", "Windows troubleshooters stop working.", false),
     svc("WdiSystemHost", "Troubleshooter helper (system)", "Windows troubleshooters stop working.", false),
-    svc("WSearch", "Windows Search", "Search in Start, File Explorer and Outlook gets slower or finds less.", false),
+    svc("WSearch", "Windows Search", "Search in Start, File Explorer and Outlook gets slower or finds less. It frees little memory, because the search window keeps running.", false),
     svc("Spooler", "Printing", "You can't print, or print to PDF.", false),
     svc("XblAuthManager", "Xbox sign-in", "Games and the Xbox app can't sign you in to Xbox.", false),
     svc("XblGameSave", "Xbox cloud saves", "Xbox games stop saving to the cloud.", false),

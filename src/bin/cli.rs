@@ -20,9 +20,9 @@ mod app {
   savemem-cli                    the report, then asks what to turn off
   savemem-cli report             only the report; changes nothing
   savemem-cli off <name>...      shows what would change; add --yes to do it
-  savemem-cli undo [<name>...]   turns everything back on, or only the names given
+  savemem-cli undo [<name>...]   turns everything on and swaps everything back, or only the names given
   savemem-cli swap [<name>]      swaps a part of Windows for WinRust's; add --yes to do it
-  savemem-cli status             what SaveMem has turned off
+  savemem-cli status             what SaveMem has turned off or swapped
   savemem-cli snapshot <file>    saves the memory use to a file
   savemem-cli compare <a> <b>    compares two snapshots
 
@@ -206,7 +206,7 @@ mod app {
 
     fn status() -> Result<(), String> {
         let off = ops::turned_off()?;
-        println!("{}", if off.is_empty() { "SaveMem has not turned anything off." } else { "Turned off by SaveMem:" });
+        println!("{}", if off.is_empty() { "SaveMem has not turned off or swapped anything." } else { "Turned off or swapped by SaveMem:" });
         off.iter().for_each(|(id, _)| println!("  {id:<24} {}", catalog::title(id)));
         Ok(())
     }
