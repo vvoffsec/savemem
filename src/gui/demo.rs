@@ -1,6 +1,6 @@
 //! Example data, so that the window can be worked on without Windows. Nothing is turned off.
 use crate::{Report, Screen, Swap, SwapState, View};
-use savemem::{breakdown::{Measured, breakdown}, catalog, report::{self, Group, Item, Mem, When}};
+use savemem::{breakdown::{Measured, breakdown}, catalog, report::{self, Group, Item, Mem, When}, swap};
 use std::{collections::HashMap, sync::Mutex, thread::sleep, time::Duration};
 
 fn m(x: u64) -> u64 {
@@ -8,9 +8,10 @@ fn m(x: u64) -> u64 {
 }
 
 static OFF: Mutex<Vec<String>> = Mutex::new(vec![]);
+static SWAPPED: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 fn items() -> Vec<Item> {
-    let mut v: Vec<Item> = [("DiagTrack", 31), ("MapsBroker", 6), ("WSearch", 86), ("Spooler", 12)].iter()
+    let mut v: Vec<Item> = [("DiagTrack", 31), ("MapsBroker", 6), ("WSearch", 9), ("Spooler", 12)].iter()
         .filter_map(|(n, x)| catalog::SERVICES.iter().find(|s| s.name == *n).map(|s| report::service_item(s, Mem::Own(m(*x))))).collect();
     let procs = [("Widgets.exe", 148), ("msedge.exe", 212), ("Discord.exe", 384)].map(|(n, x)| report::Proc { pid: 1, name: n.into(), private: m(x), working: 0 });
     v.extend(catalog::SETTINGS.iter().map(|s| report::setting_item(s, &procs)));
@@ -28,11 +29,11 @@ pub fn look() -> Result<View, String> {
     let used = gb(9.4) - freed;
     let procs: Vec<report::Proc> = [
         ("chrome.exe", 1890), ("llama-server.exe", 210), ("claude.exe", 640), ("claude.exe", 330), ("Discord.exe", 384), ("msedge.exe", 212), ("Widgets.exe", 148), ("explorer.exe", 121),
-        ("SearchIndexer.exe", 86), ("svchost.exe", 410), ("MemCompression", 620),
+        ("SearchIndexer.exe", 9), ("SearchHost.exe", 70), ("svchost.exe", 410), ("MemCompression", 620),
     ].iter().enumerate().map(|(pid, (name, x))| report::Proc { pid: pid as u32, name: name.to_string(), private: m(*x), working: m(*x) }).chain((100..130).map(|pid| report::Proc { pid, name: format!("small-{pid}.exe"), private: m(9), working: m(9) })).collect();
     let measured = Measured { files: HashMap::from([(0, m(140)), (1, m(1710)), (2, m(60))]), common: m(190), pools: m(730), drivers: m(60), cache: m(120), tables: m(190), held: m(310), graphics: m(540), unsaved: m(70) };
     Ok(View {
-        used, total: gb(15.8), items: items().into_iter().filter(|i| !off.contains(&i.id)).collect(), off, breakdown: breakdown(used, &procs, &measured),
+        used, total: gb(15.8), items: items().into_iter().filter(|i| !off.contains(&i.id)).collect(), off, breakdown: breakdown(used, &procs, &measured), swaps: swaps(),
     })
 }
 
@@ -65,18 +66,31 @@ pub fn turn_on(ids: &[String]) -> Report {
     Report::default()
 }
 
-/// Examples for the "Lighter versions" tab, shown with `--swaps`. Nothing is behind them yet.
-pub fn swaps() -> Vec<Swap> {
-    let changes = "SaveMem saves the Windows settings first, so you can swap back at any time.";
-    vec![
+/// The "Lighter versions" tab, shown with `--swaps`. The memory numbers are made up.
+fn swaps() -> Vec<Swap> {
+    if !std::env::args().any(|a| a == "--swaps") {
+        return vec![];
+    }
+    let done = SWAPPED.lock().unwrap();
+    swap::SWAPS.iter().map(|s| {
+        let desktop = s.kind == swap::Kind::Desktop;
+        let state = match (done.iter().any(|d| d == s.id), desktop) { (false, _) => SwapState::Original, (true, true) => SwapState::Waiting, (true, false) => SwapState::Swapped };
         Swap {
-            id: "search".into(), title: "File search".into(), gains: "Finds files as you type, and uses less memory.".into(),
-            loses: "You can't search by typing in Start any more.".into(), mem: "148 MB".into(), changes: changes.into(), ..Default::default()
-        },
-        Swap {
-            id: "desktop".into(), title: "Taskbar, desktop and File Explorer".into(), gains: "A lighter desktop that looks much the same.".into(),
-            loses: "Programs that change the taskbar or desktop stop working.".into(), mem: "366 MB".into(), changes: changes.into(),
-            warning: "If this goes wrong, you can end up without a taskbar until you swap back.".into(), state: SwapState::Original, ..Default::default()
-        },
-    ]
+            id: s.id.into(), title: s.title.into(), gains: s.gains.into(), loses: s.loses.into(), state, mem: report::mb(m(if desktop { 121 } else { 79 })).into(),
+            warning: s.warning.into(), experimental: s.experimental,
+            message: if state == SwapState::Waiting { "Sign out and in again to see it.".into() } else { "".into() },
+            changes: if state == SwapState::Original { s.asks_in } else { s.asks_back }.into(),
+        }
+    }).collect()
+}
+
+pub fn swap(id: &str, swap_in: bool) -> Report {
+    sleep(Duration::from_millis(1200));
+    let mut done = SWAPPED.lock().unwrap();
+    done.retain(|d| d != id);
+    if swap_in {
+        done.push(id.into());
+    }
+    let title = format!("{}: {}", catalog::title(id), if swap_in { "swapped in" } else { "swapped back" });
+    Report { done: Some((title, "You can change this here at any time.".into())), ..Default::default() }
 }

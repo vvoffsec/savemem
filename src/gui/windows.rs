@@ -1,7 +1,7 @@
 //! The window's way to the real PC. The window itself runs without administrator rights; changes for the whole PC are made by a
 //! second, short run of this program (`helper`) that Windows asks the user about.
-use crate::{Report, Screen, View};
-use savemem::{breakdown::breakdown, engine::Sys, ops, report::{Item, Mem, When}, win, win_memory};
+use crate::{Report, Screen, Swap, SwapState, View};
+use savemem::{breakdown::breakdown, engine::Sys, ops, report::{Item, Mem, When, mb}, swap, win, win_memory};
 use windows_sys::Win32::{Foundation::{POINT, RECT}, Graphics::Gdi::*, UI::{HiDpi::*, WindowsAndMessaging::*}};
 
 pub fn look() -> Result<View, String> {
@@ -10,7 +10,59 @@ pub fn look() -> Result<View, String> {
     off.retain(|id| !s.items.iter().any(|i| i.id == *id)); // something else turned it on again
     off.retain(|id| !id.starts_with("swap-")); // swaps have their own tab
     let used = s.totals.used();
-    Ok(View { used, total: s.totals.total, breakdown: breakdown(used, &s.procs, &win_memory::measure(&s.procs)), items: s.items, off })
+    Ok(View { used, total: s.totals.total, breakdown: breakdown(used, &s.procs, &win_memory::measure(&s.procs)), items: s.items, off, swaps: swaps()? })
+}
+
+/// The "Lighter versions" tab.
+fn swaps() -> Result<Vec<Swap>, String> {
+    Ok(ops::swaps()?.into_iter().map(|v| {
+        let (state, message) = match v.state {
+            ops::SwapState::Windows => (SwapState::Original, ""),
+            ops::SwapState::Swapped => (SwapState::Swapped, ""),
+            ops::SwapState::Waiting => (SwapState::Waiting, "Sign out and in again to see it. If you already did, it didn't start, and Windows kept its own."),
+            ops::SwapState::Stopped => (SwapState::Problem, "The new search isn't running. Restart your PC, or swap back."),
+        };
+        Swap {
+            id: v.swap.id.into(), title: v.swap.title.into(), gains: v.swap.gains.into(), loses: v.swap.loses.into(), state, message: message.into(),
+            mem: mb(if state == SwapState::Swapped { v.winrust } else { v.windows }).into(),
+            warning: v.swap.warning.into(), experimental: v.swap.experimental,
+            changes: if state == SwapState::Original { v.swap.asks_in } else { v.swap.asks_back }.into(),
+        }
+    }).collect())
+}
+
+/// Why a swap failed, from the run with administrator rights to the window. Only administrators can write there.
+fn reason() -> Option<std::path::PathBuf> {
+    win::undo_file(true).ok().map(|f| f.with_file_name("last-error.txt"))
+}
+
+pub fn swap(id: &str, swap_in: bool) -> Report {
+    let mut r = Report::default();
+    let title = savemem::catalog::title(id);
+    if let Err(e) = as_admin(if swap_in { "--swap" } else { "--on" }, &[id.to_string()]) {
+        r.problems.push(e);
+        return r;
+    }
+    match ops::turned_off() {
+        Ok(off) if off.iter().any(|o| o.0 == id) == swap_in => {
+            let later = swap_in && swap::find(id).is_some_and(|s| s.when == When::SignIn);
+            r.done = Some((format!("{title}: {}", if swap_in { "swapped in" } else { "swapped back" }), if later { "Sign out and in again to see it.".into() } else if swap_in { "You can swap back here at any time.".into() } else { "Windows uses its own again.".into() }));
+        }
+        Ok(_) => {
+            let why = reason().and_then(|f| std::fs::read_to_string(f).ok()).map_or(String::new(), |t| format!(": {t}"));
+            r.problems.push(format!("Couldn't swap {title}{}{why}.", if swap_in { " in" } else { " back" }));
+        }
+        Err(e) => r.problems.push(e),
+    }
+    r
+}
+
+fn note(problem: Option<&str>) {
+    let Some(f) = reason() else { return };
+    let _ = match problem {
+        Some(p) => f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&f, p)),
+        None => std::fs::remove_file(&f),
+    };
 }
 
 /// The screen with the mouse pointer on it. Windows gives its real pixels only after `App::new`.
@@ -31,7 +83,7 @@ pub fn screen() -> Option<Screen> {
     }
 }
 
-/// `--off <name>...` and `--on <name>...`, run as administrator by `turn_off` and `turn_on` below.
+/// `--off <name>...`, `--on <name>...` and `--swap <name>`, run as administrator by `turn_off` and `turn_on` below.
 pub fn helper(args: &[String]) -> Option<i32> {
     let (what, ids) = args.split_first()?;
     let ok = match what.as_str() {
@@ -39,6 +91,16 @@ pub fn helper(args: &[String]) -> Option<i32> {
             let s = ops::scan().ok();
             let items: Vec<&Item> = s.iter().flat_map(|s| &s.items).filter(|i| i.machine && ids.contains(&i.id)).collect();
             items.len() == ids.len() && ops::turn_off(&items).iter().all(|o| o.result.is_ok())
+        }
+        "--swap" => {
+            let result = ids.first().ok_or("nothing to swap".to_string()).and_then(|id| ops::swap_in(id));
+            note(result.as_ref().err().map(String::as_str));
+            result.is_ok()
+        }
+        "--on" if ids.iter().any(|i| i.starts_with("swap-")) => {
+            let result = ops::turn_on(ids, true).and_then(|v| v.into_iter().try_for_each(|u| u.result));
+            note(result.as_ref().err().map(String::as_str));
+            result.is_ok()
         }
         "--on" if !ids.is_empty() => ops::turn_on(ids, true).is_ok_and(|v| v.iter().all(|u| u.result.is_ok())),
         _ => return None,

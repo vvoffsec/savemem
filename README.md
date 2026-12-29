@@ -35,8 +35,43 @@ than in Task Manager.
 - Widgets, Edge and Store apps running in the background, and the separate process for each service.
 - Apps that open by themselves when you sign in.
 
-It leaves these alone on purpose: Windows Update, Defender and memory integrity, SysMain, drivers and the desktop.
-SaveMem removes no apps, has no updater and doesn't use the internet.
+It leaves these alone on purpose: Windows Update, Defender and memory integrity, SysMain and drivers.
+SaveMem itself removes no apps, has no updater and doesn't use the internet. The [lighter versions](#lighter-versions) can go online
+in two cases, listed there.
+
+## Lighter versions
+
+SaveMem can also swap a part of Windows for one that [WinRust](https://github.com/HuhDept/WinRust) rebuilt in Rust. Open the tab
+**Lighter versions**, choose **Swap in** and confirm. You must be signed in as an administrator of the PC. Nothing of Windows is
+deleted, and **Swap back** brings the original back.
+
+| | File search | Taskbar, desktop and File Explorer (experimental) |
+|---|---|---|
+| You get | A small search window: press Alt+Space and type a file name | A lighter taskbar, Start menu, desktop and file manager from your next sign-in. Folders open in the new file manager right away |
+| You lose | The search in Start and on the taskbar, for everyone who uses the PC. Only you get the new one, and it doesn't look on USB sticks or network drives. Searching inside files and mail gets slower or finds less | Add-ons for the Windows taskbar or desktop, such as Fences and StartAllBack. Some Windows features look different or are missing |
+| Memory saved in a test | About 75 MB | About 10 to 15 MB, or about 85 MB together with the search |
+
+The tests ran on clean Windows 11 virtual machines with 8 GB of memory. WinRust's search keeps a list of all your file names in
+memory, so you save less if you have many files.
+
+**The desktop swap is experimental.** It hasn't been tested on Windows 10, or with games, several screens, sleep or several
+users. In one early test the PC was off after the restart that followed the swap. It didn't happen again, and we don't know why.
+Save your work before you sign out, and keep SaveMem.exe, because you need it to swap back.
+
+If the taskbar doesn't come up, sign out and in again. If that doesn't help, press Ctrl+Shift+Esc, choose **Run new task**, open
+SaveMem.exe and choose **Swap back**.
+
+Good to know:
+
+- The search starts with Windows, and the part that reads the file names runs with system rights. SaveMem turns Windows
+  Search off only after the new one has answered. If it doesn't answer within three minutes, everything stays as it was.
+- Only the person who swapped the desktop can swap it back.
+- When you swap the last part back, the settings and history that WinRust's programs saved are deleted, unless you used WinRust
+  before. What you made yourself stays, such as add-ons, notes, registry backups, screenshots and recordings. So does what you
+  changed in Windows through them, such as the wallpaper.
+- WinRust's programs go online in two cases: to upload a screenshot if you choose that, and to ask a Microsoft address whether a
+  Wi-Fi network needs a sign-in, while the Wi-Fi panel is open without internet.
+- WinRust's store for add-ons is left out. Don't install WinRust itself over a swapped part, or SaveMem can't swap it back.
 
 ## How much memory you get back
 
@@ -49,8 +84,8 @@ SaveMem removes no apps, has no updater and doesn't use the internet.
 ## How undo works
 
 SaveMem saves the old value before each change, in `C:\Program Files\SaveMem\undo.txt` (whole PC) and
-`%LOCALAPPDATA%\SaveMem\undo.txt` (your startup apps). Keep these files until you have turned everything back on. Undo only
-touches items on SaveMem's own list, whatever the files say. Empty registry keys can stay behind.
+`%LOCALAPPDATA%\SaveMem\undo.txt` (your startup apps). Keep these files until you have turned everything back on and swapped
+everything back. Undo only touches items on SaveMem's own list, whatever the files say. Empty registry keys can stay behind.
 
 ## Command line
 
@@ -61,8 +96,9 @@ touches items on SaveMem's own list, whatever the files say. Empty registry keys
 | `savemem-cli report` | Shows the report and changes nothing |
 | `savemem-cli off` | Lists the names you can use |
 | `savemem-cli off <name>...` | Shows what would change. Add `--yes` to do it |
-| `savemem-cli undo [<name>...]` | Turns everything back on, or only the names given |
-| `savemem-cli status` | Shows what SaveMem has turned off |
+| `savemem-cli swap [<name>]` | Shows the parts you can swap, or what a swap changes. Add `--yes` to do it |
+| `savemem-cli undo [<name>...]` | Turns everything back on and swaps everything back, or only the names given |
+| `savemem-cli status` | Shows what SaveMem has turned off or swapped |
 | `savemem-cli snapshot <file>` | Saves the memory use to a file |
 | `savemem-cli compare <a> <b>` | Compares two snapshots |
 
@@ -73,6 +109,10 @@ You need [Rust](https://rustup.rs) 1.95 or later.
     cargo test
     cargo build --release                                  # on Windows
     cargo build --release --target x86_64-pc-windows-gnu   # on Linux, with mingw-w64
+
+To include the lighter versions, run `parts/build.ps1` on Windows first, and set `SAVEMEM_PARTS` to the full path of
+`parts/out` when you build SaveMem. The script fetches a fixed version of WinRust's source and builds it with the small changes in
+`parts/winrust.patch`, which [NOTICE](NOTICE) lists.
 
 On Linux, `cargo run` opens the window with example data, which is handy for working on the look in `ui/`.
 

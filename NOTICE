@@ -7,3 +7,10 @@ report, the snapshots and the undo code are new.
 
 The window is made with Slint (https://slint.dev), Copyright (c) SixtyFPS GmbH, used under the Slint Royalty-free Desktop, Mobile,
 and Web Applications License. THIRD-PARTY-LICENSES.txt has the licenses of everything else that is built into the programs.
+
+A copy of SaveMem that offers swaps also carries programs of WinRust itself: rs.exe and rs-launcher.exe for the file search;
+topbar.exe, reshell.exe, rust-explorer.exe and rs-shell.exe for the desktop. parts/build.ps1 builds them from WinRust's source,
+with a few changes (parts/winrust.patch): the search and the Start menu no longer lead to WinRust's store for add-ons and
+programs, the search no longer leads to its page for reporting problems, and the taskbar no longer checks for updates of WinRust
+or tests the internet connection by itself. SaveMem installs them only for the part that you swap. They are WinRust's work,
+under the same two licenses. SaveMem is not made or approved by the WinRust project.

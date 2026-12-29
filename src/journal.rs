@@ -1,5 +1,5 @@
 //! The undo file. The old value of everything is saved here before it is changed.
-use crate::catalog;
+use crate::{catalog, swap};
 use std::{fs, io::{self, Write}, path::Path};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -7,6 +7,8 @@ pub enum Val {
     Missing,
     Dword(u32),
     Bin(Vec<u8>),
+    /// Only ever written, never saved: SaveMem sets a text only where there was none.
+    Text(String),
     /// Another type: SaveMem does not overwrite it.
     Other,
 }
@@ -15,6 +17,11 @@ pub enum Val {
 pub enum Old {
     Service { name: String, start: String, running: bool },
     Reg { key: String, name: String, val: Val },
+    /// A registry key that was not there. Undo deletes it with everything in it.
+    NoKey { key: String },
+    /// A part of Windows was swapped for the user with this SID. Undo removes SaveMem's files and scheduled tasks, and also what
+    /// WinRust's programs saved if there was nothing of theirs before (`fresh`). `hides`: the user's Windows taskbar hides itself.
+    Swap { name: String, sid: String, fresh: bool, hides: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +29,9 @@ pub struct Entry {
     pub id: String,
     pub old: Old,
 }
+
+/// By `fresh` + 2 * `hides`.
+const SWAP_NOTES: [&str; 4] = ["-", "fresh", "hides", "fresh,hides"];
 
 pub const START_MODES: &[&str] = &["auto", "delayed-auto", "demand", "disabled"];
 
@@ -31,6 +41,8 @@ impl Entry {
         match (&self.old, o) {
             (Old::Service { name: a, .. }, Old::Service { name: b, .. }) => a.eq_ignore_ascii_case(b),
             (Old::Reg { key: a, name: x, .. }, Old::Reg { key: b, name: y, .. }) => a.eq_ignore_ascii_case(b) && x.eq_ignore_ascii_case(y),
+            (Old::NoKey { key: a }, Old::NoKey { key: b }) => a.eq_ignore_ascii_case(b),
+            (Old::Swap { name: a, .. }, Old::Swap { name: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -43,10 +55,12 @@ impl Entry {
                     Val::Missing => "missing".into(),
                     Val::Dword(d) => format!("dword:{d}"),
                     Val::Bin(b) => format!("bin:{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()),
-                    Val::Other => return Err("this value has a type that cannot be saved".into()),
+                    Val::Text(_) | Val::Other => return Err("this value has a type that cannot be saved".into()),
                 };
                 vec!["reg".into(), self.id.clone(), key.clone(), name.clone(), v]
             }
+            Old::NoKey { key } => vec!["nokey".into(), self.id.clone(), key.clone(), "-".into(), "-".into()],
+            Old::Swap { name, sid, fresh, hides } => vec!["swap".into(), self.id.clone(), name.clone(), sid.clone(), SWAP_NOTES[usize::from(*fresh) + 2 * usize::from(*hides)].into()],
         };
         if f.iter().any(|x| x.chars().any(char::is_control)) {
             return Err("the name has characters that cannot be saved".into());
@@ -73,11 +87,16 @@ impl Entry {
                     Val::Dword(_) => catalog::known_setting_value(a, b),
                     Val::Bin(_) => catalog::known_startup_key(a),
                     _ => catalog::known_setting_value(a, b) || catalog::known_startup_key(a),
-                };
+                } || (!matches!(val, Val::Bin(_)) && swap::known_value(a, b));
                 if !ok {
                     return None;
                 }
                 Old::Reg { key: a.into(), name: b.into(), val }
+            }
+            "nokey" if b == "-" && c == "-" && swap::known_key(a) => Old::NoKey { key: a.into() },
+            "swap" if swap::find(a).is_some() && swap::valid_sid(b) => {
+                let n = SWAP_NOTES.iter().position(|x| *x == c)?;
+                Old::Swap { name: a.into(), sid: b.into(), fresh: n & 1 == 1, hides: n & 2 == 2 }
             }
             _ => return None,
         };

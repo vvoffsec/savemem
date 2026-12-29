@@ -12,15 +12,29 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update; rustup default stable
       - run: cargo test --locked
+      # WinRust's programs change only with these files. A release always builds them again.
+      - id: parts
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: parts/out
+          key: parts-${{ hashFiles('parts/build.ps1', 'parts/winrust.patch', '.cargo/config.toml') }}
+      - name: Build WinRust's programs for the swaps
+        if: ${{ steps.parts.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: ./parts/build.ps1
+      - shell: pwsh
+        run: |
+          "SAVEMEM_PARTS=$PWD/parts/out" >> $env:GITHUB_ENV
       - run: cargo build --release --locked
-      - name: Turn items off and back on, on this throwaway machine
+      - name: Turn items off and back on, and swap both parts, on this throwaway machine
         shell: pwsh
         run: ./.github/try-it.ps1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

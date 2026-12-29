@@ -28,6 +28,7 @@ export enum SwapState { original, swapped, waiting, problem }
 export struct Swap {
     id: string,
     title: string,
+    experimental: bool,
     gains: string,
     loses: string,
     warning: string,
@@ -63,25 +64,27 @@ component SwapRow inherits Rectangle {
                 spacing: 10px;
                 alignment: start;
                 Words { text: root.entry.title; font-size: 15px; font-weight: 600; }
+                if root.entry.experimental: Words { text: "Experimental"; font-size: 13px; font-weight: 600; vertical-alignment: center; color: Look.warn-ink; }
                 Words {
-                    text: root.original ? "Windows original" : root.entry.state == SwapState.swapped ? "Swapped" : root.entry.state == SwapState.waiting ? "Waiting for your next sign-in" : "Problem";
+                    text: root.original ? "Windows original" : root.entry.state == SwapState.swapped ? "Swapped" : root.entry.state == SwapState.waiting ? "From next sign-in" : "Problem";
                     font-size: 13px;
+                    overflow: elide;
                     vertical-alignment: center;
                     color: root.entry.state == SwapState.swapped ? Look.go : root.entry.state == SwapState.problem ? Look.warn-ink : Look.soft;
                 }
             }
             Words { text: root.entry.gains; font-size: 13px; wrap: word-wrap; }
             Words { text: root.entry.loses; font-size: 13px; color: Look.soft; wrap: word-wrap; }
-            if root.entry.warning != "" && root.original: Warning { text: root.entry.warning; }
+            if root.entry.warning != "": Warning { text: root.entry.warning; }
             if root.entry.message != "": Words { text: root.entry.message; font-size: 13px; color: root.entry.state == SwapState.problem ? Look.warn-ink : Look.soft; wrap: word-wrap; }
         }
         VerticalLayout {
             alignment: start;
             spacing: 8px;
-            Words { text: root.entry.mem; font-size: 15px; horizontal-alignment: right; }
+            Words { text: "Uses " + root.entry.mem + " now"; font-size: 13px; color: Look.soft; horizontal-alignment: right; }
             Push {
                 text: root.original ? "Swap in" : "Swap back";
-                spoken: self.text + ", " + root.entry.title;
+                spoken: self.text + ", " + root.entry.title + (root.entry.experimental ? ", experimental" : "");
                 enabled: root.enabled;
                 clicked => { root.clicked(); }
                 focused(y, h) => { root.focused(y, h); }
@@ -747,7 +750,7 @@ export component App inherits Window {
                     }
                     if root.shown == 1: Words { text: "You can turn " + (root.picked-count == 1 ? "this" : "these") + " back on at any time. Windows may ask for your permission."; wrap: word-wrap; }
                     if root.shown == 2: Words {
-                        text: "Shows what uses memory, turns off what you pick, and can turn it back on. It uses no internet and removes no apps.\n\nFree and open source (MIT or Apache 2.0). Built from WinRust. The window is made with Slint (slint.dev).";
+                        text: "Shows what uses memory, turns off what you pick, and can turn it back on. SaveMem itself uses no internet and removes no apps.\n\nFree and open source (MIT or Apache 2.0). Built from WinRust, whose programs it carries for the lighter versions. The window is made with Slint (slint.dev).";
                         wrap: word-wrap;
                     }
                     if root.shown == 3: Words { text: root.swap-picked.changes; wrap: word-wrap; }

@@ -1,0 +1,44 @@
+diff --git a/plugins/rust-search/src/bin/rs-launcher/wndproc.rs b/plugins/rust-search/src/bin/rs-launcher/wndproc.rs
+index 4a6c712..8009ec8 100644
+--- a/plugins/rust-search/src/bin/rs-launcher/wndproc.rs
++++ b/plugins/rust-search/src/bin/rs-launcher/wndproc.rs
+@@ -23 +23 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LP
+-            store_win::open(h); // id 3: the topbar's Start banner opens the mod store window
++            // SaveMem: id 3 opened the mod store window for the topbar's Start banner
+diff --git a/plugins/rust-search/src/quick.rs b/plugins/rust-search/src/quick.rs
+index 0a5ec3f..3eb7e52 100644
+--- a/plugins/rust-search/src/quick.rs
++++ b/plugins/rust-search/src/quick.rs
+@@ -39,0 +40,3 @@ fn answers_for_language(q: &str, mods: &[Mod], procs: impl FnOnce() -> Vec<(u32,
++/// SaveMem: its copy offers no add-ons or programs to download, and no reports to WinRust about it.
++const WINRUST_PAGES: bool = false;
++
+@@ -46 +49 @@ fn answers_direct<F: FnOnce() -> Vec<(u32, String)>>(q: &str, mods: &[Mod], proc
+-    if ["mod", "mods", "мод", "моды", "модов", "моди", "модів", "store", "магазин"].contains(&ql.as_str()) {
++    if WINRUST_PAGES && ["mod", "mods", "мод", "моды", "модов", "моди", "модів", "store", "магазин"].contains(&ql.as_str()) {
+@@ -50 +53 @@ fn answers_direct<F: FnOnce() -> Vec<(u32, String)>>(q: &str, mods: &[Mod], proc
+-    if ["issue", "report", "баг", "ошибка", "проблема", "issue"].contains(&ql.as_str()) {
++    if WINRUST_PAGES && ["issue", "report", "баг", "ошибка", "проблема", "issue"].contains(&ql.as_str()) {
+@@ -54 +57 @@ fn answers_direct<F: FnOnce() -> Vec<(u32, String)>>(q: &str, mods: &[Mod], proc
+-    if ["app", "apps", "приложение", "приложения", "магазин приложений"].contains(&ql.as_str()) {
++    if WINRUST_PAGES && ["app", "apps", "приложение", "приложения", "магазин приложений"].contains(&ql.as_str()) {
+diff --git a/plugins/topbar/src/options/bar_style.rs b/plugins/topbar/src/options/bar_style.rs
+index 8199626..2a346cf 100644
+--- a/plugins/topbar/src/options/bar_style.rs
++++ b/plugins/topbar/src/options/bar_style.rs
+@@ -73 +73 @@ pub(crate) fn store_shown() -> bool {
+-    if mac() { i18n::style::glass_cfg().store } else { opt(Opt::NoStore) == 0 }
++    false // SaveMem: its copy offers no add-ons to download
+diff --git a/plugins/topbar/src/settings/about.rs b/plugins/topbar/src/settings/about.rs
+index 2a6536b..232e874 100644
+--- a/plugins/topbar/src/settings/about.rs
++++ b/plugins/topbar/src/settings/about.rs
+@@ -64,0 +65 @@ pub(super) fn rows() -> Vec<Row> {
++    v.pop(); // SaveMem: no "Check for updates", because WinRust's installer would break SaveMem's undo
+diff --git a/plugins/topbar/src/status/wifi.rs b/plugins/topbar/src/status/wifi.rs
+index d382ab0..bd754b6 100644
+--- a/plugins/topbar/src/status/wifi.rs
++++ b/plugins/topbar/src/status/wifi.rs
+@@ -262 +262 @@ unsafe fn ask_network() -> (i32, bool, bool) {
+-    set_probe_wanted(!hint_online);
++    set_probe_wanted(false); // SaveMem: its copy doesn't call 1.1.1.1 and 8.8.8.8 to check; the icon shows what Windows says

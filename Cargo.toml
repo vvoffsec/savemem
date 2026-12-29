@@ -1,6 +1,6 @@
 [package]
 name = "savemem"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -24,8 +24,9 @@ path = "src/bin/cli.rs"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 
 [target.'cfg(windows)'.dependencies]
+miniz_oxide = "0.9.1"
 windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
     "Win32_System_Com", "Win32_System_Console", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus",
     "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Services",
     "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming",
@@ -33,6 +34,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [build-dependencies]
+miniz_oxide = "0.9.1"
 slint-build = "1.19"
 winresource = "0.1"
 
@@ -41,3 +43,7 @@ opt-level = "s"
 lto = true
 panic = "abort"
 strip = true
+
+# also when build.rs packs the programs for the swaps
+[profile.release.package.miniz_oxide]
+opt-level = 3

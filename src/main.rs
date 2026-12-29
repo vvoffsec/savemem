@@ -21,6 +21,8 @@ pub struct View {
     /// Names of what SaveMem turned off.
     pub off: Vec<String>,
     pub breakdown: Breakdown,
+    /// Empty when this copy of SaveMem has no parts to swap in.
+    pub swaps: Vec<Swap>,
 }
 
 /// The part of the screen that the taskbar leaves free, and what the title bar and the borders add to a window. In pixels of the
@@ -49,6 +51,8 @@ pub struct Report {
     pub problems: Vec<String>,
     pub freed: HashMap<String, u64>,
     pub restart: bool,
+    /// What to say when it worked, instead of counting what is off: a title, and a line below it.
+    pub done: Option<(String, String)>,
 }
 
 struct State {
@@ -157,6 +161,9 @@ fn draw(app: &App, s: &State) {
         programs.push(row(&format!("{} smaller ones", small.len()), String::new(), small.iter().map(|p| p.bytes).sum(), largest));
     }
     app.set_programs(model(programs));
+    if !app.get_swaps().iter().eq(v.swaps.iter().cloned()) {
+        app.set_swaps(model(v.swaps.clone()));
+    }
 }
 
 /// What the bar says when the work is done: a title, and a line below it.
@@ -194,7 +201,7 @@ fn go(app: &App, working: &str, work: impl FnOnce() -> Report + Send + 'static) 
             let checked = app.get_checking();
             app.set_working("".into());
             app.set_checking(false);
-            if !checked && let Some((title, text)) = done(&before, s) {
+            if !checked && let Some((title, text)) = r.done.or_else(|| done(&before, s)) {
                 app.set_done_text(text.into());
                 app.set_done_title(title.into());
                 app.set_done(true);
@@ -221,7 +228,7 @@ fn go(app: &App, working: &str, work: impl FnOnce() -> Report + Send + 'static) 
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { view: View { used: 0, total: 0, items: vec![], off: vec![], breakdown: Breakdown::default() }, picked: HashSet::new(), freed: HashMap::new() });
+    static STATE: RefCell<State> = RefCell::new(State { view: View { used: 0, total: 0, items: vec![], off: vec![], breakdown: Breakdown::default(), swaps: vec![] }, picked: HashSet::new(), freed: HashMap::new() });
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -233,10 +240,6 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_version(env!("CARGO_PKG_VERSION").into());
     if args.iter().any(|a| a == "--dark") {
         app.invoke_dark_mode(true);
-    }
-    #[cfg(not(windows))]
-    if args.iter().any(|a| a == "--swaps") {
-        app.set_swaps(model(backend::swaps()));
     }
     if let Some(s) = backend::screen() {
         let ((x, y), (width, height)) = fit(&s, (app.get_first_width(), app.get_first_height()));
@@ -265,6 +268,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ids = STATE.with_borrow(|s| s.view.off.clone());
         go(app, &format!("Turning {} back on", count(ids.len())), move || backend::turn_on(&ids));
     }));
+    let w = weak.clone();
+    app.on_swap(move |id, swap_in| {
+        let id = id.to_string();
+        go(&w.unwrap(), &format!("{}: {}", if swap_in { "Swapping in" } else { "Swapping back" }, catalog::title(&id)), move || backend::swap(&id, swap_in));
+    });
     app.on_refresh(with(|app| go(app, "", Report::default)));
     app.on_close_problem(with(|app| app.set_problem("".into())));
     go(&app, "", Report::default);
