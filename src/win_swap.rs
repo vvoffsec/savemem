@@ -11,9 +11,9 @@ use windows_sys::Win32::{
 
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 
-/// Whether this build carries the programs of every swap.
-pub fn included() -> bool {
-    swap::SWAPS.iter().flat_map(|s| s.files).all(|(_, exe)| part(exe).is_some())
+/// Whether this build carries the programs of this swap.
+pub fn included(s: &swap::Swap) -> bool {
+    s.files.iter().all(|(_, exe)| part(exe).is_some())
 }
 
 fn part(exe: &str) -> Option<&'static [u8]> {
@@ -222,7 +222,7 @@ impl Parts for Windows {
         if !win::is_admin() {
             return Err("needs administrator rights".into());
         }
-        win::own_registry()?;
+        win::own_registry().map_err(|_| "SaveMem has to run as the person who is signed in, and that person must be an administrator of this PC")?;
         let pf = program_files()?;
         let mine: Vec<&str> = swap::SWAPS.iter().filter(|o| o.kind != s.kind).flat_map(|o| o.files).map(|f| f.0).collect();
         if swap::WINRUST_FOLDERS.iter().any(|f| !mine.contains(f) && pf.join(f).exists()) || self.has_key(r"HKLM\SOFTWARE\plugin-launcher") {

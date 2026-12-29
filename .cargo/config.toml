@@ -2,6 +2,6 @@
 linker = "x86_64-w64-mingw32-gcc"
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# Without this the programs need Microsoft's C runtime, which a clean Windows doesn't always have.
+# Without this, the programs need VCRUNTIME140.dll, which a clean Windows doesn't have.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

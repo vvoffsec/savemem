@@ -6,7 +6,7 @@ use windows_sys::Win32::{
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     Storage::Packaging::Appx::GetCurrentPackageFullName,
     System::{
-        Com::CoTaskMemFree, Console::*, ProcessStatus::*, Registry::*, RemoteDesktop::*, Services::*, SystemInformation::*,
+        Com::CoTaskMemFree, Console::*, Registry::*, RemoteDesktop::*, Services::*, SystemInformation::*,
         Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject}, WindowsProgramming::GetUserNameW,
     },
     UI::Shell::*,
@@ -37,7 +37,7 @@ pub fn error(code: u32) -> String {
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
-    fn NtQuerySystemInformation(class: u32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
+    pub fn NtQuerySystemInformation(class: u32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
 }
 
 /// SYSTEM_PROCESS_INFORMATION, as Task Manager reads it: every process, protected ones too.
@@ -99,10 +99,7 @@ pub fn totals() -> Totals {
         let mut m: MEMORYSTATUSEX = std::mem::zeroed();
         m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         GlobalMemoryStatusEx(&mut m);
-        let mut p: PERFORMANCE_INFORMATION = std::mem::zeroed();
-        p.cb = size_of::<PERFORMANCE_INFORMATION>() as u32;
-        GetPerformanceInfo(&mut p, p.cb);
-        Totals { total: m.ullTotalPhys, available: m.ullAvailPhys, kernel: ((p.KernelPaged + p.KernelNonpaged) * p.PageSize) as u64 }
+        Totals { total: m.ullTotalPhys, available: m.ullAvailPhys }
     }
 }
 

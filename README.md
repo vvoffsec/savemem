@@ -4,7 +4,7 @@ See what uses memory on your Windows PC, turn off what you don't need, and turn 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/savemem-dark.png">
-  <img src="docs/savemem.png" alt="The SaveMem window: a memory bar, and a list of items with a checkbox, what you lose, and how much memory each one uses">
+  <img src="docs/savemem.png" alt="The SaveMem window: a map of the PC's memory made of small squares, and a list of items with a checkbox, what you lose, and how much memory each one uses">
 </picture>
 
 *The numbers in the picture are examples.*
@@ -20,6 +20,14 @@ See what uses memory on your Windows PC, turn off what you don't need, and turn 
 4. To go back, open **Turned off** and choose **Turn back on**.
 
 The file isn't signed, so Windows may say that it doesn't know the publisher. You can [build it yourself](#build) instead.
+
+The squares at the top are your PC's memory. Point at an item to see how many squares it takes. What you tick turns green, and
+the squares shrink to dots when that memory is free again. If you switch off **Animation effects** in the Windows settings,
+SaveMem doesn't animate either.
+
+**Where it goes** splits all the memory in use into parts: your programs, Windows itself, compressed memory, graphics and so on. The
+parts add up to the number at the top. Programs count the files they have open too, such as an AI model, so a number can be higher
+than in Task Manager.
 
 ## What it can turn off
 
@@ -66,9 +74,9 @@ You need [Rust](https://rustup.rs) 1.95 or later.
     cargo build --release                                  # on Windows
     cargo build --release --target x86_64-pc-windows-gnu   # on Linux, with mingw-w64
 
-On Linux, `cargo run` opens the window with example data, which is handy for working on the look in `ui/app.slint`.
+On Linux, `cargo run` opens the window with example data, which is handy for working on the look in `ui/`.
 
-To publish a version, change `version` in `Cargo.toml` and push a tag such as `v0.2.0`. GitHub builds it and drafts a release.
+To publish a version, change `version` in `Cargo.toml` and push a tag such as `v0.3.0`. GitHub builds it and drafts a release.
 
 ## License
 

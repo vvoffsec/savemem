@@ -1,10 +1,17 @@
 //! Turning the raw numbers into the report. No Windows calls here.
-use crate::{catalog::{self, RunKey, Service, Setting}, engine::Change, journal::Val};
+use crate::{breakdown::{self, Breakdown}, catalog::{self, RunKey, Service, Setting}, engine::Change, journal::Val};
 use std::{collections::HashMap, fmt::Write};
 
 pub struct Proc { pub pid: u32, pub name: String, pub private: u64, pub working: u64 }
 pub struct Svc { pub name: String, pub pid: u32 }
-pub struct Totals { pub total: u64, pub available: u64, pub kernel: u64 }
+pub struct Totals { pub total: u64, pub available: u64 }
+
+impl Totals {
+    /// What Windows calls "in use".
+    pub fn used(&self) -> u64 {
+        self.total.saturating_sub(self.available)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mem {
@@ -144,15 +151,10 @@ pub fn program(command: &str) -> Option<String> {
     (!name.is_empty() && !helper.iter().any(|h| h.eq_ignore_ascii_case(name))).then(|| name.to_string())
 }
 
-pub fn render(t: &Totals, procs: &[Proc], items: &[Item], admin: bool) -> String {
+pub fn render(t: &Totals, b: &Breakdown, items: &[Item], admin: bool) -> String {
     let mut s = String::new();
-    let used = t.total.saturating_sub(t.available);
-    let _ = writeln!(s, "MEMORY NOW\n  {} of {} in use ({}%)", mb(used), mb(t.total), used * 100 / t.total.max(1));
-    let _ = writeln!(s, "  {} in {} running programs and services, {} in the Windows kernel\n", mb(procs.iter().map(|p| p.private).sum()), procs.len(), mb(t.kernel));
-    let _ = writeln!(s, "BIGGEST PROGRAMS");
-    for (n, c, b) in by_name(procs).into_iter().take(15) {
-        let _ = writeln!(s, "  {:>8}  {n}{}", mb(b), if c > 1 { format!("  ({c} processes)") } else { String::new() });
-    }
+    let used = t.used();
+    let _ = writeln!(s, "MEMORY NOW\n  {} of {} in use ({}%)\n\n{}", mb(used), mb(t.total), used * 100 / t.total.max(1), breakdown::render(b));
     let _ = writeln!(s, "\nYOU CAN TURN OFF");
     if items.is_empty() {
         let _ = writeln!(s, "  nothing on the list is on");
@@ -171,7 +173,7 @@ pub fn render(t: &Totals, procs: &[Proc], items: &[Item], admin: bool) -> String
 
 /// A snapshot is a plain text file: `used`, then one line per program.
 pub fn snapshot(t: &Totals, procs: &[Proc]) -> String {
-    let mut s = format!("savemem-snapshot 1\nused\t{}\n", t.total.saturating_sub(t.available));
+    let mut s = format!("savemem-snapshot 1\nused\t{}\n", t.used());
     for (n, c, b) in by_name(procs) {
         let _ = writeln!(s, "{b}\t{c}\t{}", n.replace(char::is_control, "?"));
     }
@@ -254,7 +256,7 @@ mod tests {
 
     #[test]
     fn compares_snapshots() {
-        let t = |a| Totals { total: 8 << 30, available: a, kernel: 0 };
+        let t = |a| Totals { total: 8 << 30, available: a };
         let a = snapshot(&t(4 << 30), &[p(1, "a.exe", 100), p(2, "A.exe", 50), p(3, "b.exe", 10)]);
         let b = snapshot(&t(5 << 30), &[p(1, "a.exe", 20), p(4, "c.exe", 5)]);
         let r = compare(&a, &b).unwrap();

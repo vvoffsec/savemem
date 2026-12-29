@@ -12,7 +12,7 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use savemem::{catalog, engine::Off, ops::{self, Scan, SwapState}, report::{self, Item, When}, win};
+    use savemem::{breakdown::breakdown, catalog, engine::Off, ops::{self, Scan, SwapState}, report::{self, Item, When}, win, win_memory};
     use std::{fs, io::{self, BufRead, Write}};
 
     const HELP: &str = "SaveMem: shows what uses memory, turns off what you pick, and can turn it back on.
@@ -54,7 +54,8 @@ mod app {
     }
 
     fn text(s: &Scan) -> String {
-        report::render(&s.totals, &s.procs, &s.items, s.admin)
+        let b = breakdown(s.totals.used(), &s.procs, &win_memory::measure(&s.procs));
+        report::render(&s.totals, &b, &s.items, s.admin)
     }
 
     fn line(prompt: &str) -> String {
@@ -172,10 +173,10 @@ mod app {
     }
 
     fn swap(names: &[&str]) -> Result<(), String> {
-        if !ops::swaps_included() {
+        let all = ops::swaps()?;
+        if all.is_empty() {
             return Err("this copy of SaveMem was built without WinRust's programs".into());
         }
-        let all = ops::swaps()?;
         let Some(n) = names.iter().find(|n| **n != "--yes") else {
             for v in &all {
                 let state = match v.state {

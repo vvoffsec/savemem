@@ -108,14 +108,12 @@ pub struct SwapView {
     pub winrust: u64,
 }
 
-/// False when this copy of SaveMem was built without WinRust's programs: then there is nothing to offer.
-pub fn swaps_included() -> bool {
-    win_swap::included()
-}
-
+/// The swaps that this copy of SaveMem has the programs for. None if it was built without them.
 pub fn swaps() -> Result<Vec<SwapView>, String> {
     let (procs, off) = (processes()?, turned_off()?);
-    Ok(SWAPS.iter().map(|s| {
+    // one that is swapped in can be swapped back by any copy of SaveMem
+    let offered = |s: &&swap::Swap| win_swap::included(s) || off.iter().any(|o| o.0 == s.id);
+    Ok(SWAPS.iter().filter(offered).map(|s| {
         let running: Vec<Vec<u32>> = s.files.iter().map(|(f, e)| win_swap::ours(f, e)).collect();
         // every program of the desktop but the file manager shows at once whether it took over
         let up = !running[0].is_empty();

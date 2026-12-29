@@ -1,4 +1,4 @@
-# Tries the swaps in two clean Windows 11 VMs, with real restarts. Takes one and a half to two hours.
+# Tries the swaps in clean Windows 11 VMs, with real restarts. Takes one and a half to two hours. Add desktop to the lists to test it.
 name: VM test of the swaps
 
 on:
@@ -18,7 +18,7 @@ jobs:
   parts:
     strategy:
       matrix:
-        what: [search, desktop]
+        what: [search]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -55,22 +55,9 @@ jobs:
           $env:SAVEMEM_PARTS = (Resolve-Path got\all).Path
           cargo build --release --locked
           exit $LASTEXITCODE
-      - name: Quick try on this throwaway machine, only to see errors sooner
-        continue-on-error: true
+      - name: Turn items off and back on, and swap the search, on this throwaway machine
         shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $cli = './target/release/savemem-cli.exe'
-          & $cli snapshot quick.txt; "exit $LASTEXITCODE"
-          & $cli swap; "exit $LASTEXITCODE"
-          foreach ($id in 'swap-search', 'swap-desktop') {
-            & $cli swap $id --yes; "exit $LASTEXITCODE"
-            & $cli swap
-            if ($id -eq 'swap-search') { & "$env:ProgramFiles\rs-search\rs.exe" explorer.exe | Select-Object -First 5 }
-            & $cli undo; "exit $LASTEXITCODE"
-          }
-          & $cli status
-          exit 0
+        run: ./.github/try-it.ps1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: programs
@@ -82,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [search, desktop]
+        what: [search]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:

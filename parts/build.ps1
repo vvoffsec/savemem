@@ -1,4 +1,5 @@
-# Builds WinRust's programs for SaveMem's swaps from one fixed commit of its source. WinRust's installer and updater are not built.
+# Builds WinRust's programs for SaveMem's swaps from one fixed commit of its source, with the change in winrust.patch.
+# WinRust's installer and updater are not built.
 # Then build SaveMem with SAVEMEM_PARTS set to the output folder.
 param(
     [ValidateSet('search', 'desktop', 'all')][string]$What = 'all',
@@ -15,9 +16,11 @@ $Out = Resolve-Path $Out
 Push-Location $Source
 try {
     git init -q; Check
+    git config core.autocrlf false; Check # or the patch doesn't fit
     git fetch -q --depth 1 https://github.com/HuhDept/WinRust $commit; Check
     git checkout -q --force FETCH_HEAD; Check
     if ((git rev-parse HEAD) -ne $commit) { throw 'this is another commit than the fixed one' }
+    git apply --unidiff-zero --whitespace=nowarn "$PSScriptRoot\winrust.patch"; Check # leaves out WinRust's store for add-ons and programs
     if ($What -ne 'search') {
         cargo build --release --locked -p topbar -p reshell -p rust-explorer -p rs-shell; Check
         Copy-Item target\release\topbar.exe, target\release\reshell.exe, target\release\rust-explorer.exe, target\release\rs-shell.exe $Out

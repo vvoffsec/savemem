@@ -1,15 +1,19 @@
 use std::{env, fs, path::Path};
 
-/// WinRust's programs for the swaps, from the folder in SAVEMEM_PARTS (see parts/build.ps1). Without it SaveMem offers no swaps.
+/// WinRust's programs for the swaps, from the folder in SAVEMEM_PARTS (see parts/build.ps1). SaveMem offers the swaps whose programs
+/// are there, and none without the folder.
 fn parts() {
     println!("cargo:rerun-if-env-changed=SAVEMEM_PARTS");
     let mut list = String::new();
     if let Some(dir) = env::var_os("SAVEMEM_PARTS") {
         for exe in ["rs.exe", "rs-launcher.exe", "topbar.exe", "reshell.exe", "rust-explorer.exe", "rs-shell.exe"] {
-            let p = fs::canonicalize(Path::new(&dir).join(exe)).unwrap_or_else(|e| panic!("SAVEMEM_PARTS: {exe}: {e}"));
-            println!("cargo:rerun-if-changed={}", p.display());
-            list += &format!("({exe:?}, include_bytes!({p:?})),");
+            let file = Path::new(&dir).join(exe);
+            println!("cargo:rerun-if-changed={}", file.display());
+            if let Ok(p) = fs::canonicalize(file) {
+                list += &format!("({exe:?}, include_bytes!({p:?})),");
+            }
         }
+        assert!(!list.is_empty(), "SAVEMEM_PARTS: there are no programs in this folder");
     }
     fs::write(Path::new(&env::var_os("OUT_DIR").unwrap()).join("parts.rs"), format!("static PARTS: &[(&str, &[u8])] = &[{list}];")).unwrap();
 }
