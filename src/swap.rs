@@ -45,7 +45,7 @@ pub const SWAPS: &[Swap] = &[
         id: "swap-desktop",
         title: "Taskbar, desktop and File Explorer",
         experimental: true,
-        gains: "A lighter taskbar, Start menu, desktop and file manager take over at each sign-in. In our test they saved about 14 MB.",
+        gains: "A lighter taskbar, Start menu, desktop and file manager take over at each sign-in. In our tests they saved about 10 to 15 MB.",
         loses: "Add-ons for the Windows taskbar or desktop stop working, such as Fences and StartAllBack. Some Windows features may look different or be missing.",
         warning: "This is experimental: it was only tested on a clean Windows 11, not on Windows 10 or with games, several screens, sleep or several users. Save your work before you sign out, and keep SaveMem.exe to swap back. If the taskbar doesn't come up, sign out and in again. If that doesn't help, press Ctrl+Shift+Esc, choose Run new task, open SaveMem.exe and choose Swap back.",
         asks_in: "SaveMem installs WinRust's taskbar, desktop and file manager. They take over when you sign in again. Folders open in the new file manager right away.",

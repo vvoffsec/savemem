@@ -129,6 +129,7 @@ try {
     Say "=== $step (Windows started $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime))"
     if ($step -eq 'warm-up') { Say ((Get-ComputerInfo OsName, OsVersion, OsBuildNumber, CsNumberOfLogicalProcessors, OsTotalVisibleMemorySize | Out-String).Trim())
         Say "$(Get-Item $cli | Select-Object Length, LastWriteTime)  C runtime: $(Test-Path $env:SystemRoot\System32\vcruntime140.dll)  Defender: $(Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Resources)"
+        Remove-Item "$dir\first.txt" -ErrorAction Ignore # left over when the VM had to be reset in this step
         Run-Cli snapshot "$dir\first.txt" | Out-Null # if SaveMem can't run here, know it now
         Run-Cli swap | Out-Null
         Start-Sleep 600
